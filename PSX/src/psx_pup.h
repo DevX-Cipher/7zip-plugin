@@ -14,11 +14,18 @@
 // ---------------------------------------------------------------------
 // PUP constants
 // ---------------------------------------------------------------------
+static const uint8_t PSVITA_PUP_MAGIC[5] = { 'S','C','E','U','F' };
 #define PS3_PUP_MAGIC 0x53434555 
 #define PS4_PUP_MAGIC 0x1D3D154F
 #define PS5_PUP_MAGIC 0xEEF51454 
 #define PS3_SELF      0x53434500
 #define TAR_GZ        0x1F8B0800
+
+static inline bool IsPSVitaPup(const uint8_t* h) {
+  if (memcmp(h, PSVITA_PUP_MAGIC, 5) != 0) return false;
+  uint32_t cnt = h[0x18] | (h[0x19] << 8) | (h[0x1A] << 16) | ((uint32_t)h[0x1B] << 24);
+  return cnt >= 1 && cnt <= 1000;
+}
 
 // ---------------------------------------------------------------------
 // PS3 PUP structures (packed)
@@ -76,6 +83,13 @@ struct PSX_BLOCK_INFO {
   uint32_t offset;
   uint32_t size;
 };
+
+struct PSVITA_PUP_ENTRY {
+  uint64_t type;
+  uint64_t offset;
+  uint64_t length;
+  uint64_t reserved;
+};
 #pragma pack(pop)
 
 
@@ -84,6 +98,7 @@ private:
   enum PUPType {
     PUP_TYPE_UNKNOWN,
     PUP_TYPE_PS3,
+    PUP_TYPE_PSVITA,
     PUP_TYPE_PS4,
     PUP_TYPE_PS5
   };
@@ -99,7 +114,15 @@ private:
   PS4_PUP_HEADER                  ps4Header = {};
   std::vector<PSX_PUP_ENTRY>      psxEntries;
 
+  // PS Vita data
+  uint32_t                      vitaFw = 0, vitaBuild = 0, vitaFileCount = 0;
+  std::vector<PSVITA_PUP_ENTRY> vitaEntries;
+  std::map<int, int>            vitaTypeCount;
+
   UInt64 archiveSize = 0;
+
+  static uint32_t LE32(const uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
+  static uint64_t LE64(const uint8_t* p) { return (uint64_t)LE32(p) | ((uint64_t)LE32(p + 4) << 32); }
 
   uint32_t SwapEndian32(uint32_t v) { return _byteswap_ulong(v); }
   uint64_t SwapEndian64(uint64_t v) { return _byteswap_uint64(v); }
@@ -419,6 +442,77 @@ private:
     return S_OK;
   }
 
+  const char* GetVitaKnownName(uint64_t t) {
+    switch (t) {
+    case 0x100:  return "version.txt";
+    case 0x101:  return "license.xml";
+    case 0x200:  return "psp2swu.self";
+    case 0x204:  return "cui_setupper.self";
+    case 0x400:  return "package_scewm.wm";
+    case 0x401:  return "package_sceas.as";
+    case 0x2005: return "UpdaterES1.CpUp";
+    case 0x2006: return "UpdaterES2.CpUp";
+    default:     return nullptr;
+    }
+  }
+
+  std::string GetVitaPkgName(IInStream* stream, uint64_t offset, uint64_t length, uint64_t type) {
+    static const char* FSTYPE[] = {
+      "unknown0","os0","unknown2","unknown3","vs0_chmod","unknown5","unknown6","unknown7",
+      "pervasive8","boot_slb2","vs0","devkit_cp","motionC","bbmc","unknownE","motionF",
+      "touch10","touch11","syscon12","syscon13","pervasive14","unknown15","vs0_tarpatch",
+      "sa0","pd0","pervasive19","unknown1A","psp_emulist"
+    };
+
+    uint8_t hdr[0x1000] = {};
+    UInt32 got = 0;
+    UInt64 cur = 0;
+    if (SUCCEEDED(stream->Seek(0, STREAM_SEEK_CUR, &cur))) {
+      if (SUCCEEDED(stream->Seek(offset, STREAM_SEEK_SET, nullptr)))
+        stream->Read(hdr, (UInt32)std::min<uint64_t>(sizeof(hdr), length), &got);
+      stream->Seek(cur, STREAM_SEEK_SET, nullptr);
+    }
+
+    if (got >= 0x18) {
+      uint32_t magic = LE32(hdr), version = LE32(hdr + 4), flags = LE32(hdr + 8);
+      uint64_t metaoffs = LE64(hdr + 0x10);
+      if (magic == 0x454353 && version == 3 && flags == 0x30040 && metaoffs + 4 < got) {
+        int t = hdr[metaoffs + 4];
+        if (t < 0x1C) {
+          int n = vitaTypeCount[t]++;
+          char buf[64];
+          sprintf_s(buf, "%s-%02d.pkg", FSTYPE[t], n);
+          return buf;
+        }
+      }
+    }
+    std::stringstream ss;
+    ss << "unknown-0x" << std::hex << type << ".pkg";
+    return ss.str();
+  }
+
+  HRESULT ParsePSVitaHeader(IInStream* stream, UInt64 fileSize) {
+    archiveSize = fileSize;
+    RINOK(stream->Seek(0, STREAM_SEEK_SET, nullptr));
+
+    uint8_t h[0x20];
+    UInt32 got = 0;
+    RINOK(stream->Read(h, sizeof(h), &got));
+    if (got != sizeof(h)) return E_FAIL;
+    if (!IsPSVitaPup(h)) return E_FAIL;
+
+    vitaFw = LE32(h + 0x10);
+    vitaBuild = LE32(h + 0x14);
+    vitaFileCount = LE32(h + 0x18);
+
+    if (vitaFileCount == 0 || vitaFileCount > 1000) return E_FAIL;
+    if (0x80 + (uint64_t)vitaFileCount * 0x20 > archiveSize) return E_FAIL;
+
+    pupType = PUP_TYPE_PSVITA;
+    logDebug(L"PS Vita PUP header accepted");
+    return S_OK;
+  }
+
   bool ZlibDecode(const uint8_t* compressedData, size_t compressedSize, uint8_t* outputData, size_t outputSize) {
     ByteVector* output = bytevector_create(outputSize);
     if (!output) {
@@ -459,14 +553,18 @@ public:
 
   HRESULT ParseHeader(IInStream* stream, UInt64 fileSize) {
 
-    uint8_t magicBytes[4];
+    uint8_t magicBytes[0x20] = {};
     UInt32 bytesRead = 0;
 
     RINOK(stream->Seek(0, STREAM_SEEK_SET, nullptr));
-    RINOK(stream->Read(magicBytes, 4, &bytesRead));
+    RINOK(stream->Read(magicBytes, 0x20, &bytesRead));
 
-    if (bytesRead != 4) {
+    if (bytesRead < 4) {
       return E_FAIL;
+    }
+
+    if (bytesRead >= 0x20 && IsPSVitaPup(magicBytes)) {
+      return ParsePSVitaHeader(stream, fileSize);
     }
 
     uint32_t magicBE = (magicBytes[0] << 24) | (magicBytes[1] << 16) |
@@ -521,6 +619,9 @@ public:
     if (pupType == PUP_TYPE_PS3) {
       return ExtractPS3File(inStream, fi, outStream);
     }
+    else if (pupType == PUP_TYPE_PSVITA) {
+      return ExtractSimpleFile(inStream, fi, outStream);
+    }
     else if (pupType == PUP_TYPE_PS4) {
       return ExtractPS4File(inStream, fi, outStream);
     }
@@ -534,6 +635,9 @@ public:
   HRESULT ParseFileTable(IInStream* stream, std::vector<FileInfo>& items) {
     if (pupType == PUP_TYPE_PS3) {
       return ParsePS3FileTable(stream, items);
+    }
+    else if (pupType == PUP_TYPE_PSVITA) {
+      return ParsePSVitaFileTable(stream, items);
     }
     else if (pupType == PUP_TYPE_PS4) {
       return ParsePS4FileTable(stream, items);
@@ -834,6 +938,41 @@ public:
     return S_OK;
   }
 
+  HRESULT ParsePSVitaFileTable(IInStream* stream, std::vector<FileInfo>& items) {
+    RINOK(stream->Seek(0x80, STREAM_SEEK_SET, nullptr));
+    vitaEntries.resize(vitaFileCount);
+    vitaTypeCount.clear();
+
+    for (uint32_t i = 0; i < vitaFileCount; i++) {
+      uint8_t e[0x20];
+      UInt32 got = 0;
+      RINOK(stream->Read(e, sizeof(e), &got));
+      if (got != sizeof(e)) return E_FAIL;
+      vitaEntries[i].type = LE64(e);
+      vitaEntries[i].offset = LE64(e + 8);
+      vitaEntries[i].length = LE64(e + 16);
+      vitaEntries[i].reserved = LE64(e + 24);
+    }
+
+    for (uint32_t i = 0; i < vitaFileCount; i++) {
+      const auto& e = vitaEntries[i];
+      if (e.offset > archiveSize || e.length > archiveSize - e.offset) continue;
+
+      FileInfo fi;
+      fi.offset = e.offset;
+      fi.size = fi.uncompressed_size = e.length;
+      fi.entryId = e.type;
+      fi.type = (uint32_t)e.type;
+      fi.entryIndex = (uint16_t)i;
+
+      const char* known = GetVitaKnownName(e.type);
+      fi.path = known ? known : GetVitaPkgName(stream, e.offset, e.length, e.type);
+
+      items.push_back(std::move(fi));
+    }
+    return S_OK;
+  }
+
   HRESULT ExtractPS3File(IInStream* inStream, const FileInfo& fi, ISequentialOutStream* outStream) {
     const size_t CHUNK_SIZE = 2 * 1024 * 1024;
     std::vector<uint8_t> buffer(CHUNK_SIZE);
@@ -1069,6 +1208,9 @@ public:
 
 public:
   bool IsPS3() const { return pupType == PUP_TYPE_PS3; }
+  bool IsPSVita() const { return pupType == PUP_TYPE_PSVITA; }
+  uint32_t GetVitaFw() const { return vitaFw; }
+  uint32_t GetVitaBuild() const { return vitaBuild; }
   bool IsPS4() const { return pupType == PUP_TYPE_PS4; }
   bool IsPS5() const { return pupType == PUP_TYPE_PS5; }
 

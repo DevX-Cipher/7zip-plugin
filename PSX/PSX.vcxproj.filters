@@ -171,6 +171,9 @@
   <ClInclude Include="src\psx_pup.h">
     <Filter>Header Files</Filter>
   </ClInclude>
+   <ClInclude Include="src\psvita_pkg.h">
+    <Filter>Header Files</Filter>
+  </ClInclude>
   <ClInclude Include="src\registerArch.h">
     <Filter>Header Files</Filter>
   </ClInclude>

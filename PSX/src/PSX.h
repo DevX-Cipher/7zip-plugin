@@ -19,6 +19,7 @@
 #include "ps4_pkg.h"
 #include "psx_pup.h"
 #include "ps5_pkg.h"
+#include "psvita_pkg.h"
 #include "log.h"
 
 // ---------------------------------------------------------------------
@@ -32,7 +33,9 @@ enum PKG_FORMAT {
   PKG_FORMAT_PS5 = 3,
   PKG_FORMAT_PS3_PUP = 4,
   PKG_FORMAT_PS4_PUP = 5,
-  PKG_FORMAT_PS5_PUP = 6
+  PKG_FORMAT_PS5_PUP = 6,
+  PKG_FORMAT_PSVITA_PUP = 7,
+  PKG_FORMAT_PSVITA = 8
 };
 
 // ---------------------------------------------------------------------
@@ -52,6 +55,7 @@ class PSXHandler {
   PS4PKGHandler ps4Handler;
 	PS5PKGHandler ps5Handler;
   PUPHandler    pupHandler;
+  VitaPKGHandler vitaHandler;
 
 public:
   // -----------------------------------------------------------------
@@ -77,6 +81,7 @@ public:
     bool isFolder = false;
     bool isCompressed = false;
     bool isBlocked = false;
+    bool isRaw = false;   
     int64_t fileTime1 = 0;
     int64_t fileTime2 = 0;
     int64_t fileTime3 = 0;
@@ -109,6 +114,7 @@ public:
     ps4Handler = PS4PKGHandler();
     ps5Handler = PS5PKGHandler();
     pupHandler = PUPHandler();
+    vitaHandler = VitaPKGHandler();
 
     items.clear();
     m_cachedData.clear();
@@ -131,13 +137,23 @@ public:
   PKG_FORMAT GetFormat() const { return pkgFormat; }
   const PKG_HEADER_PS3& GetPS3Header() const { return ps3Handler.GetHeader(); }
   const PKG_HEADER_PS4& GetPS4Header() const { return ps4Handler.GetHeader(); }
-	const PKG_HEADER_PS5& GetPS5Header() const { return ps5Handler.GetHeader(); }
+  const PKG_HEADER_PS5& GetPS5Header() const { return ps5Handler.GetHeader(); }
+
+  // PS Vita PKG accessors
+  const PKG_HEADER_VITA& GetVitaPKGHeader() const { return vitaHandler.GetHeader(); }
+  std::wstring GetVitaTypeName() const {
+    std::string s = vitaHandler.ContentTypeName();
+    return std::wstring(s.begin(), s.end());
+  }
 
   // PUP header accessors
   const PS3_PUP_HEADER& GetPS3PUPHeader() const { return pupHandler.GetPS3Header(); }
   const PS4_PUP_HEADER& GetPS4PUPHeader() const { return pupHandler.GetPS4Header(); }
   bool IsPUPPS3() const { return pupHandler.IsPS3(); }
   bool IsPUPPS4() const { return pupHandler.IsPS4(); }
+  bool IsPUPVita() const { return pupHandler.IsPSVita(); }
+  uint32_t GetVitaFw() const { return pupHandler.GetVitaFw(); }
+  uint32_t GetVitaBuild() const { return pupHandler.GetVitaBuild(); }
 
 private:
   HRESULT ReadBytes(IInStream* stream, void* buffer, uint32_t size);
@@ -147,17 +163,22 @@ private:
 };
 
 HRESULT PSXHandler::DetectFormat(IInStream* stream) {
-  uint8_t magicBytes[4];
+  uint8_t magicBytes[0x20] = {};
   UInt32 bytesRead = 0;
 
   RINOK(stream->Seek(0, STREAM_SEEK_SET, nullptr));
-  RINOK(stream->Read(magicBytes, 4, &bytesRead));
+  RINOK(stream->Read(magicBytes, 0x20, &bytesRead));
 
-  if (bytesRead != 4) {
+  if (bytesRead < 4) {
     logDebug(L"DetectFormat: Failed to read 4 bytes");
     return E_FAIL;
   }
 
+  if (bytesRead >= 0x20 && IsPSVitaPup(magicBytes)) {
+    pkgFormat = PKG_FORMAT_PSVITA_PUP;
+    logDebug(L"Detected PS Vita PUP format");
+    return S_OK;
+  }
   // Convert to big/little endian
   uint32_t magicBE = (magicBytes[0] << 24) | (magicBytes[1] << 16) |
     (magicBytes[2] << 8) | magicBytes[3];
@@ -170,6 +191,24 @@ HRESULT PSXHandler::DetectFormat(IInStream* stream) {
     L"DetectFormat: Raw=[%02X %02X %02X %02X] BE=0x%08X LE=0x%08X",
     magicBytes[0], magicBytes[1], magicBytes[2], magicBytes[3], magicBE, magicLE);
   logDebug(debugMsg);
+
+  if (bytesRead >= 4 && magicBE == PKG_MAGIC_PS3) {
+    uint8_t ext[0x28] = {};
+    UInt32 extRead = 0;
+    RINOK(stream->Seek(0xC0, STREAM_SEEK_SET, nullptr));
+    HRESULT extHr = stream->Read(ext, sizeof(ext), &extRead);
+    if (SUCCEEDED(extHr) && extRead == sizeof(ext) &&
+      ext[0] == 0x7F && ext[1] == 'e' && ext[2] == 'x' && ext[3] == 't') {
+      uint32_t keyType = (((uint32_t)ext[0x24] << 24) | ((uint32_t)ext[0x25] << 16) |
+        ((uint32_t)ext[0x26] << 8) | (uint32_t)ext[0x27]) & 7;
+      if (keyType >= 2 && keyType <= 4) {
+        pkgFormat = PKG_FORMAT_PSVITA;
+        logDebug(L"Detected PS Vita PKG format");
+        return S_OK;
+      }
+    }
+    RINOK(stream->Seek(0, STREAM_SEEK_SET, nullptr));
+  }
 
   // Check against known formats
   struct FormatCheck {
@@ -351,10 +390,39 @@ HRESULT PSXHandler::Open(IInStream* stream, const uint64_t* fileSize, IArchiveOp
     logDebug(std::wstring(L"PS5 PKG: Loaded ") + std::to_wstring(items.size()) + L" entries");
   }
 
-  else if (pkgFormat == PKG_FORMAT_PS3_PUP || pkgFormat == PKG_FORMAT_PS4_PUP || pkgFormat == PKG_FORMAT_PS5_PUP) {
-    const char* pupType =
-      (pkgFormat == PKG_FORMAT_PS3_PUP) ? "PS3 PUP" :
-      (pkgFormat == PKG_FORMAT_PS4_PUP) ? "PS4 PUP" : "PS5 PUP";
+  else if (pkgFormat == PKG_FORMAT_PSVITA) {
+    logDebug(L"Opening as PS Vita PKG...");
+    RINOK(vitaHandler.ParseHeader(stream));
+
+    std::vector<VitaPKGHandler::FileInfo> vitaItems;
+  
+    RINOK(vitaHandler.ParseFileTable(stream, vitaItems, true));
+
+    items.reserve(vitaItems.size());
+    for (const auto& src : vitaItems) {
+      FileInfo fi;
+      fi.offset = src.offset;
+      fi.size = src.size;
+      fi.flags = src.flags;
+      fi.type = src.type;
+      fi.path = src.path;
+      fi.isFolder = src.isFolder;
+      fi.isRaw = src.isRaw;
+      fi.fileTime1 = src.fileTime1;
+      fi.fileTime2 = src.fileTime2;
+      fi.fileTime3 = src.fileTime3;
+      items.push_back(std::move(fi));
+    }
+
+    logDebug(L"PS Vita PKG: Loaded " + std::to_wstring(items.size()));
+    }
+
+  else if (pkgFormat == PKG_FORMAT_PS3_PUP || pkgFormat == PKG_FORMAT_PS4_PUP ||
+    pkgFormat == PKG_FORMAT_PS5_PUP || pkgFormat == PKG_FORMAT_PSVITA_PUP) {
+      const char* pupType =
+        (pkgFormat == PKG_FORMAT_PS3_PUP) ? "PS3 PUP" :
+        (pkgFormat == PKG_FORMAT_PS4_PUP) ? "PS4 PUP" :
+        (pkgFormat == PKG_FORMAT_PSVITA_PUP) ? "PS Vita PUP" : "PS5 PUP";
 
     logDebug(
       std::wstring(L"Opening as ") +
@@ -483,9 +551,24 @@ HRESULT PSXHandler::ExtractFile(size_t index, ISequentialOutStream* outStream, I
     break;
   }
 
+  case PKG_FORMAT_PSVITA: {
+    VitaPKGHandler::FileInfo vitaItem;
+    vitaItem.offset = item.offset;
+    vitaItem.size = item.size;
+    vitaItem.flags = item.flags;
+    vitaItem.type = item.type;
+    vitaItem.path = item.path;
+    vitaItem.isFolder = item.isFolder;
+    vitaItem.isRaw = item.isRaw;
+
+    hr = vitaHandler.ExtractFileToStream(m_stream, vitaItem, outStream);
+    break;
+  }
+
   case PKG_FORMAT_PS3_PUP:
   case PKG_FORMAT_PS4_PUP:
-  case PKG_FORMAT_PS5_PUP: {
+  case PKG_FORMAT_PS5_PUP:
+  case PKG_FORMAT_PSVITA_PUP: {
     PUPHandler::FileInfo pupItem = {};
     pupItem.offset = item.offset;
     pupItem.size = item.size;

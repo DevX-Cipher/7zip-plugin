@@ -198,6 +198,7 @@
     <ClInclude Include="src\ps5_pkg.h" />
     <ClInclude Include="src\psx_pup.h" />
     <ClInclude Include="src\ps4_pkg.h" />
+	<ClInclude Include="src\psvita_pkg.h" />
     <ClInclude Include="src\PSX.h" />
     <ClInclude Include="src\registerArch.h" />
     <ClInclude Include="src\sfo.h" />

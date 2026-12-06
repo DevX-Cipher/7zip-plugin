@@ -20,10 +20,11 @@ using namespace NWindows;
 namespace NArchive {
 	namespace NPKG {
 
-		static constexpr const Byte kSignaturePS3[] =			{ 0x7F, 0x50, 0x4B, 0x47 };
-		static constexpr const Byte kSignaturePS4[] =			{ 0x7F, 0x43, 0x4E, 0x54 };
-		static constexpr const Byte kSignaturePS3PUP[] =  { 0x53, 0x43, 0x45, 0x55 };
-		static constexpr const Byte kSignaturePS5[] =			{ 0x7F, 0x46, 0x49, 0x48 };
+		static constexpr const Byte kSignaturePS3[]				= { 0x7F, 0x50, 0x4B, 0x47 };
+		static constexpr const Byte kSignaturePS4[]				= { 0x7F, 0x43, 0x4E, 0x54 };
+		static constexpr const Byte kSignaturePS3PUP[]		=	{ 0x53, 0x43, 0x45, 0x55 };
+		static constexpr const Byte kSignaturePS5[]				=	{ 0x7F, 0x46, 0x49, 0x48 };
+		static constexpr const Byte kSignaturePSVitaPUP[] = { 0x53, 0x43, 0x45, 0x55, 0x46 };
 
 		enum {
 			kpidVersion = kpidUserDefined + 1
@@ -63,13 +64,13 @@ namespace NArchive {
 				INTERFACE_IOutArchive(override)
 
 				STDMETHOD(GetStream)(UInt32 index, ISequentialInStream** stream);
-				STDMETHOD(SetProperties)(const wchar_t* const* names, const PROPVARIANT* values, UInt32 numProps) override;
-				STDMETHOD(GetMultiArchiveNameFmt)(PROPVARIANT* nameMod, PROPVARIANT* prefix, PROPVARIANT* postfix, BOOL* numberAfterExt, UInt32* digitCount) override;
+			STDMETHOD(SetProperties)(const wchar_t* const* names, const PROPVARIANT* values, UInt32 numProps) override;
+			STDMETHOD(GetMultiArchiveNameFmt)(PROPVARIANT* nameMod, PROPVARIANT* prefix, PROPVARIANT* postfix, BOOL* numberAfterExt, UInt32* digitCount) override;
 
-				CHandler(PKG_FORMAT defaultFormat = PKG_FORMAT_PS3)
-					: m_defaultFormat(defaultFormat), PKGHandler() {
-					logDebug(L"CHandler constructed with default format: " + std::to_wstring((int)defaultFormat));
-				}
+			CHandler(PKG_FORMAT defaultFormat = PKG_FORMAT_PS3)
+				: m_defaultFormat(defaultFormat), PKGHandler() {
+				logDebug(L"CHandler constructed with default format: " + std::to_wstring((int)defaultFormat));
+			}
 
 			PSXHandler PKGHandler;
 			PKG_FORMAT m_defaultFormat;
@@ -116,6 +117,37 @@ namespace NArchive {
 			STDMETHODIMP CHandler::GetArchiveProperty(PROPID propID, PROPVARIANT* value)
 		{
 			logDebug(L"GetArchiveProperty called, propID=" + std::to_wstring(propID));
+
+			if (PKGHandler.GetFormat() == PKG_FORMAT_PSVITA_PUP) {
+				NCOM::CPropVariant vprop;
+				switch (propID) {
+				case kpidHostOS:
+					if (!formatName.empty()) vprop = formatName.c_str();
+					break;
+				case kpidComment:
+				{
+					std::wstring s = L"Files: " + std::to_wstring(items.size()) + L" (PS Vita Update)";
+					vprop = s.c_str();
+				}
+				break;
+				case kpidMethod:
+					vprop = L"PS Vita System Update";
+					break;
+				case kpidPhySize:
+					vprop = totalSize;
+					break;
+				case kpidVersion:
+				{
+					// 0x03700000 -> "3.70"
+					wchar_t v[32];
+					swprintf_s(v, L"%X.%02X", (imageVersion >> 24) & 0xFF, (imageVersion >> 16) & 0xFF);
+					vprop = v;
+				}
+				break;
+				}
+				vprop.Detach(value);
+				return S_OK;
+			}
 			NCOM::CPropVariant prop;
 
 			switch (propID) {
@@ -164,6 +196,9 @@ namespace NArchive {
 					case 0x0001: typeStr = L"PS4 Retail"; break;
 					default: typeStr = L"PS4 (0x" + std::to_wstring(pkgType) + L")"; break;
 					}
+				}
+				else if (PKGHandler.GetFormat() == PKG_FORMAT_PSVITA) {
+					typeStr = PKGHandler.GetVitaTypeName();
 				}
 				else if (PKGHandler.GetFormat() == PKG_FORMAT_PS3_PUP) {
 					typeStr = L"PS3 System Update";
@@ -224,13 +259,14 @@ namespace NArchive {
 			// Check for PS3 PKG, PS4 PKG, or PS3 PUP signature
 			bool isPS3PKG = (memcmp(headerBuf, kSignaturePS3, 4) == 0);
 			bool isPS4PKG = (memcmp(headerBuf, kSignaturePS4, 4) == 0);
-			bool isPS5PKG = (memcmp(headerBuf, kSignaturePS5, 4) == 0); 
-			bool isPS3PUP = (memcmp(headerBuf, kSignaturePS3PUP, 4) == 0);
+			bool isPS5PKG = (memcmp(headerBuf, kSignaturePS5, 4) == 0);
+			bool isVitaPUP = IsPSVitaPup((const uint8_t*)headerBuf);
+			bool isPS3PUP = (memcmp(headerBuf, kSignaturePS3PUP, 4) == 0) && !isVitaPUP;
 
 			// PS4 PUP detection
 			bool isPS4PUP = false;
 
-			if (!isPS3PKG && !isPS4PKG && !isPS5PKG && !isPS3PUP) {
+			if (!isPS3PKG && !isPS4PKG && !isPS5PKG && !isPS3PUP && !isVitaPUP) {
 				logDebug(L"No known magic signature found, attempting PS4 PUP detection...");
 
 				uint32_t magic = (uint8_t)headerBuf[0] | ((uint8_t)headerBuf[1] << 8) |
@@ -260,19 +296,22 @@ namespace NArchive {
 				}
 			}
 
-			if (!isPS3PKG && !isPS4PKG && !isPS5PKG && !isPS3PUP && !isPS4PUP) {
+			if (!isPS3PKG && !isPS4PKG && !isPS5PKG && !isPS3PUP && !isPS4PUP && !isVitaPUP) {
 				logDebug(L"Open: Not a valid PS3/PS4 PKG or PUP file");
 				return S_FALSE;
 			}
 
 			// Set format name
+			if (isVitaPUP) {
+				formatName = L"PS Vita PUP";
+			}
 			if (isPS3PKG) {
 				formatName = L"PS3 PKG";
 			}
 			else if (isPS4PKG) {
 				formatName = L"PS4 PKG";
 			}
-			else if (isPS5PKG) { 
+			else if (isPS5PKG) {
 				formatName = L"PS5 PKG";
 			}
 			else if (isPS3PUP) {
@@ -358,6 +397,24 @@ namespace NArchive {
 				imageVersion = 0;
 				totalSize = header.file_size;
 			}
+			if (PKGHandler.GetFormat() == PKG_FORMAT_PSVITA) {
+				const auto& header = PKGHandler.GetVitaPKGHeader();
+
+				formatName = L"PS Vita PKG";
+				contentID.clear();
+				for (int i = 0; i < 0x30 && header.content_id[i] != '\0'; i++) {
+					contentID += (wchar_t)(unsigned char)header.content_id[i];
+				}
+
+				pkgType = header.type;
+				totalSize = header.total_size;
+			}
+			if (PKGHandler.GetFormat() == PKG_FORMAT_PSVITA_PUP) {
+				contentID = L"PS Vita System Update Package";
+				pkgType = 0;
+				imageVersion = PKGHandler.GetVitaFw();
+				totalSize = actualFileSize;
+			}
 
 			logDebug(L"Open: SUCCESS - Archive opened with " + std::to_wstring(items.size()) + L" items");
 			return S_OK;
@@ -369,7 +426,7 @@ namespace NArchive {
 		STDMETHODIMP CHandler::Close() {
 			logDebug(L"CHandler::Close called");
 
-		
+
 
 			// Clear local data structures
 			items.clear();
@@ -628,11 +685,11 @@ namespace NArchive {
 			return S_OK;
 		}
 
-	/**
-	 * @brief Detects if a path structure contains PS3 content at root and should skip the container folder
-	 * @param items List of all items being added
-	 * @return The common root folder to strip, or empty string if no stripping needed
-	 */
+		/**
+		 * @brief Detects if a path structure contains PS3 content at root and should skip the container folder
+		 * @param items List of all items being added
+		 * @return The common root folder to strip, or empty string if no stripping needed
+		 */
 		static std::string DetectPS3RootFolder(const std::vector<std::string>& paths, const std::vector<bool>& isFolder)
 		{
 			if (paths.empty() || paths.size() != isFolder.size())
@@ -777,6 +834,11 @@ namespace NArchive {
 			}
 
 			logDebug(L"UpdateItems: Target format = " + std::to_wstring((int)targetFormat));
+
+			if (targetFormat == PKG_FORMAT_PSVITA) {
+				logDebug(L"UpdateItems: PS Vita PKG writing not supported");
+				return E_NOTIMPL;
+			}
 
 			std::string contentIDStr;
 
@@ -1159,7 +1221,7 @@ namespace NArchive {
 				}
 
 				logDebug(L"UpdateItems: Writing PS4 PKG (FPKG) to output stream...");
-			//	RINOK(writer.writeFPKG(outStream, callback, contentIDStr));
+				//	RINOK(writer.writeFPKG(outStream, callback, contentIDStr));
 				logDebug(L"UpdateItems: PS4 PKG (FPKG) written successfully!");
 			}
 			else if (targetFormat == PKG_FORMAT_PS5) {
@@ -1280,5 +1342,5 @@ namespace NArchive {
 		};
 		struct CRegisterArc_PS5 { CRegisterArc_PS5() { RegisterArc(&g_ArcInfo_PS5); } };
 		static CRegisterArc_PS5 g_RegisterArc_PS5;
-		} // namespace NPKG
+	} // namespace NPKG
 } // namespace NArchive
