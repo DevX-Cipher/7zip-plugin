@@ -35,7 +35,8 @@ enum PKG_FORMAT {
   PKG_FORMAT_PS4_PUP = 5,
   PKG_FORMAT_PS5_PUP = 6,
   PKG_FORMAT_PSVITA_PUP = 7,
-  PKG_FORMAT_PSVITA = 8
+  PKG_FORMAT_PSVITA = 8,
+  PKG_FORMAT_PSVITA_VPK = 9
 };
 
 // ---------------------------------------------------------------------

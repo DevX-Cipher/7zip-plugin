@@ -691,9 +691,6 @@ public:
       *(uint64_t*)(headerBuf.data() + 0x20) = SwapEndian64(dataOffset);
       *(uint64_t*)(headerBuf.data() + 0x28) = SwapEndian64(encryptedBodySize);
 
-      // ===================================================================
-      // UPDATED: Content ID with SFO Reader Integration
-      // ===================================================================
       std::string finalContentID = contentID;
 
       // If no Content ID provided, try to read from PARAM.SFO
@@ -717,7 +714,6 @@ public:
       memcpy(headerBuf.data() + 0x30, cid, cidLen);
 
       logDebug(L"PKGWriter: Content ID: " + std::wstring(cid, cid + cidLen));
-      // ===================================================================
 
       // Debug digest (zeros)
       memset(headerBuf.data() + 0x60, 0, 0x10);

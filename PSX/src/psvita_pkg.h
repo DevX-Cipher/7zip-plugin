@@ -444,3 +444,207 @@ public:
     }
   }
 };
+
+class PSVITAVPKWriter
+{
+public:
+  inline UInt32 Crc32Update(UInt32 crc, const Byte* p, size_t n)
+  {
+    static UInt32 table[256];
+    static bool init = false;
+    if (!init) {
+      for (UInt32 i = 0; i < 256; i++) {
+        UInt32 c = i;
+        for (int k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+        table[i] = c;
+      }
+      init = true;
+    }
+    for (size_t i = 0; i < n; i++) crc = table[(crc ^ p[i]) & 0xFF] ^ (crc >> 8);
+    return crc;
+  }
+
+  void Put16(std::vector<Byte>& v, UInt16 x) { v.push_back((Byte)x); v.push_back((Byte)(x >> 8)); }
+  void Put32(std::vector<Byte>& v, UInt32 x) { Put16(v, (UInt16)x); Put16(v, (UInt16)(x >> 16)); }
+
+  struct OutPos {
+    ISequentialOutStream* s;
+    UInt64 pos = 0;
+    HRESULT Write(const void* d, size_t n) {
+      if (!n) return S_OK;
+      RINOK(WriteStream(s, d, n));
+      pos += n;
+      return S_OK;
+    }
+    HRESULT Write(const std::vector<Byte>& v) { return Write(v.data(), v.size()); }
+  };
+
+  std::string DetectRoot(const std::vector<std::string>& paths, const std::vector<bool>& isDir)
+  {
+    std::string root;
+    bool markerFound = false;
+    for (size_t i = 0; i < paths.size(); i++) {
+      const std::string& p = paths[i];
+      size_t s = p.find('/');
+      if (s == std::string::npos) {
+        if (!isDir[i]) return "";               
+        if (root.empty()) root = p;
+        else if (root != p) return "";
+        continue;
+      }
+      std::string first = p.substr(0, s);
+      if (root.empty()) root = first;
+      else if (root != first) return "";
+      std::string rest = p.substr(s + 1);
+      if (rest == "eboot.bin" || rest == "sce_sys" || rest.compare(0, 8, "sce_sys/") == 0)
+        markerFound = true;
+    }
+    return markerFound ? root : "";
+  }
+
+  void GetDosTime(IArchiveUpdateCallback* cb, UInt32 i, UInt16& t, UInt16& d)
+  {
+    t = 0; d = 0x21; // 1980-01-01
+    NWindows::NCOM::CPropVariant p;
+    if (cb->GetProperty(i, kpidMTime, &p) == S_OK && p.vt == VT_FILETIME) {
+      FILETIME lft; WORD dd = 0, dt = 0;
+      if (FileTimeToLocalFileTime(&p.filetime, &lft) && FileTimeToDosDateTime(&lft, &dd, &dt)) {
+        d = dd; t = dt;
+      }
+    }
+  }
+
+  HRESULT Write(ISequentialOutStream* outStream, UInt32 numItems, IArchiveUpdateCallback* callback)
+  {
+    std::vector<std::string> paths(numItems);
+    std::vector<bool> isDir(numItems, false);
+    std::vector<UInt64> sizes(numItems, 0);
+
+    for (UInt32 i = 0; i < numItems; i++) {
+      NWindows::NCOM::CPropVariant prop;
+      RINOK(callback->GetProperty(i, kpidPath, &prop));
+      if (prop.vt != VT_BSTR) return E_INVALIDARG;
+      UString w = prop.bstrVal;
+      AString u8 = UnicodeStringToMultiByte(w, CP_UTF8);
+      std::string p = u8.Ptr();
+      std::replace(p.begin(), p.end(), '\\', '/');
+      while (!p.empty() && p[0] == '/') p.erase(0, 1);
+      paths[i] = p;
+      prop.Clear();
+
+      RINOK(callback->GetProperty(i, kpidIsDir, &prop));
+      isDir[i] = (prop.vt == VT_BOOL && prop.boolVal != VARIANT_FALSE);
+      prop.Clear();
+
+      if (!isDir[i]) {
+        RINOK(callback->GetProperty(i, kpidSize, &prop));
+        if (prop.vt == VT_UI8) sizes[i] = prop.uhVal.QuadPart;
+        prop.Clear();
+      }
+    }
+
+    std::string root = DetectRoot(paths, isDir);
+    if (!root.empty()) {
+      logDebug(L"VPK: stripping root folder: " + std::wstring(root.begin(), root.end()));
+      for (auto& p : paths) {
+        if (p.size() > root.size() && p.compare(0, root.size(), root) == 0 && p[root.size()] == '/')
+          p = p.substr(root.size() + 1);
+        else if (p == root) p.clear();
+      }
+    }
+
+    UInt64 total = 0;
+    UInt32 fileCount = 0;
+    bool hasSfo = false, hasEboot = false;
+    for (UInt32 i = 0; i < numItems; i++) {
+      if (isDir[i] || paths[i].empty()) continue;
+      total += sizes[i];
+      fileCount++;
+      std::string lower = paths[i];
+      std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
+      if (lower == "sce_sys/param.sfo") hasSfo = true;
+      if (lower == "eboot.bin") hasEboot = true;
+    }
+    if (fileCount > 0xFFFF) return E_FAIL;
+    if (!hasSfo)   logDebug(L"VPK: WARNING - sce_sys/param.sfo missing, VPK will not install");
+    if (!hasEboot) logDebug(L"VPK: WARNING - eboot.bin missing, VPK will not install");
+    RINOK(callback->SetTotal(total));
+
+    struct Entry { std::string name; UInt32 crc; UInt32 size; UInt32 offset; UInt16 dt, dd; };
+    std::vector<Entry> entries;
+    OutPos out; out.s = outStream;
+    std::vector<Byte> buf(1 << 20);
+    UInt64 completed = 0;
+
+    for (UInt32 i = 0; i < numItems; i++) {
+      if (isDir[i] || paths[i].empty()) continue;   
+
+      CMyComPtr<ISequentialInStream> in;
+      RINOK(callback->GetStream(i, &in));
+
+      Entry e;
+      e.name = paths[i];
+      if (out.pos > 0xFFFFFFFFull) return E_FAIL;   
+      e.offset = (UInt32)out.pos;
+      GetDosTime(callback, i, e.dt, e.dd);
+
+      std::vector<Byte> h;
+      Put32(h, 0x04034B50); Put16(h, 20); Put16(h, 0x0808); Put16(h, 0);
+      Put16(h, e.dt); Put16(h, e.dd);
+      Put32(h, 0); Put32(h, 0); Put32(h, 0);
+      Put16(h, (UInt16)e.name.size()); Put16(h, 0);
+      h.insert(h.end(), e.name.begin(), e.name.end());
+      RINOK(out.Write(h));
+
+      UInt32 crc = 0xFFFFFFFF;
+      UInt64 fileBytes = 0;
+      if (in) {
+        for (;;) {
+          size_t n = buf.size();
+          RINOK(ReadStream(in, buf.data(), &n));
+          if (n == 0) break;
+          crc = Crc32Update(crc, buf.data(), n);
+          RINOK(out.Write(buf.data(), n));
+          fileBytes += n;
+          completed += n;
+          RINOK(callback->SetCompleted(&completed));
+        }
+      }
+      if (fileBytes > 0xFFFFFFFFull) return E_FAIL;
+      e.crc = ~crc;
+      e.size = (UInt32)fileBytes;
+
+      std::vector<Byte> dd;
+      Put32(dd, 0x08074B50); Put32(dd, e.crc); Put32(dd, e.size); Put32(dd, e.size);
+      RINOK(out.Write(dd));
+
+      entries.push_back(e);
+      in.Release();
+      RINOK(callback->SetOperationResult(NArchive::NUpdate::NOperationResult::kOK));
+    }
+
+    if (out.pos > 0xFFFFFFFFull) return E_FAIL;
+    UInt32 cdStart = (UInt32)out.pos;
+    for (const auto& e : entries) {
+      std::vector<Byte> c;
+      Put32(c, 0x02014B50); Put16(c, 20); Put16(c, 20); Put16(c, 0x0808); Put16(c, 0);
+      Put16(c, e.dt); Put16(c, e.dd);
+      Put32(c, e.crc); Put32(c, e.size); Put32(c, e.size);
+      Put16(c, (UInt16)e.name.size()); Put16(c, 0); Put16(c, 0);
+      Put16(c, 0); Put16(c, 0); Put32(c, 0);
+      Put32(c, e.offset);
+      c.insert(c.end(), e.name.begin(), e.name.end());
+      RINOK(out.Write(c));
+    }
+    UInt32 cdSize = (UInt32)(out.pos - cdStart);
+
+    std::vector<Byte> end;
+    Put32(end, 0x06054B50); Put16(end, 0); Put16(end, 0);
+    Put16(end, (UInt16)entries.size()); Put16(end, (UInt16)entries.size());
+    Put32(end, cdSize); Put32(end, cdStart); Put16(end, 0);
+    RINOK(out.Write(end));
+
+    logDebug(L"VPK: written " + std::to_wstring(entries.size()) + L" files");
+    return S_OK;
+  }
+};

@@ -10,11 +10,9 @@
 #include "ProgressUtils.h"
 #include "RegisterArc.h"
 #include "StringConvert.h"
+#include "StreamUtils.h"
 #include <cwchar>
 #include "PSX.h"
-#include <StreamUtils.h>
-
-
 
 using namespace NWindows;
 namespace NArchive {
@@ -49,8 +47,6 @@ namespace NArchive {
 				kpidPhySize,
 				kpidVersion
 		};
-
-
 
 		class CHandler :
 			public IInArchive, public IInArchiveGetStream, // reading
@@ -105,6 +101,15 @@ namespace NArchive {
 				logDebug(L"PS5 PKG Handler constructed");
 			}
 		};
+
+		class CHandlerVPK : public CHandler {
+		public:
+			CHandlerVPK() : CHandler(PKG_FORMAT_PSVITA_VPK) {
+				logDebug(L"PS Vita VPK Handler constructed");
+			}
+			STDMETHOD(Open)(IInStream*, const UInt64*, IArchiveOpenCallback*) override { return S_FALSE; }
+		};
+
 
 		// Implement IInArchive property methods
 		IMP_IInArchive_Props
@@ -829,8 +834,8 @@ namespace NArchive {
 
 			// If no format detected (new archive), default to PS3
 			if (targetFormat == PKG_FORMAT_UNKNOWN) {
-				targetFormat = PKG_FORMAT_PS3;
-				logDebug(L"UpdateItems: No format detected, defaulting to PS3 PKG");
+				targetFormat = (m_defaultFormat == PKG_FORMAT_PSVITA_VPK) ? PKG_FORMAT_PSVITA_VPK : PKG_FORMAT_PS3;
+				logDebug(L"UpdateItems: No format detected, using default");
 			}
 
 			logDebug(L"UpdateItems: Target format = " + std::to_wstring((int)targetFormat));
@@ -838,6 +843,12 @@ namespace NArchive {
 			if (targetFormat == PKG_FORMAT_PSVITA) {
 				logDebug(L"UpdateItems: PS Vita PKG writing not supported");
 				return E_NOTIMPL;
+			}
+
+			if (targetFormat == PKG_FORMAT_PSVITA_VPK) {
+				logDebug(L"UpdateItems: Creating PS Vita VPK...");
+				PSVITAVPKWriter writer;
+				return writer.Write(outStream, numItems, callback);
 			}
 
 			std::string contentIDStr;
@@ -1342,5 +1353,25 @@ namespace NArchive {
 		};
 		struct CRegisterArc_PS5 { CRegisterArc_PS5() { RegisterArc(&g_ArcInfo_PS5); } };
 		static CRegisterArc_PS5 g_RegisterArc_PS5;
+
+		// PS Vita VPK
+		static IInArchive* CreateArcIn_VPK() { return new CHandlerVPK(); }
+		static IOutArchive* CreateArcOut_VPK() { return new CHandlerVPK(); }
+		static const CArcInfo g_ArcInfo_VPK = {
+				0,
+				0xE4,
+				0,
+				0,
+				0,
+				nullptr,
+				"PlayStation Vita VPK",
+				"vpk",
+				nullptr,
+				CreateArcIn_VPK,
+				CreateArcOut_VPK,
+				nullptr
+		};
+		struct CRegisterArc_VPK { CRegisterArc_VPK() { RegisterArc(&g_ArcInfo_VPK); } };
+		static CRegisterArc_VPK g_RegisterArc_VPK;
 	} // namespace NPKG
 } // namespace NArchive
