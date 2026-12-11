@@ -11,18 +11,22 @@
 #include "RegisterArc.h"
 #include "StringConvert.h"
 #include "PyInstallerHandler.h"
+#include "PyInstallerWriter.h"
+
 #include <cwchar>
 
 class CHandler :
 	public IInArchive,
 	public IInArchiveGetStream,
+	public IOutArchive,
 	public CMyUnknownImp
 {
 public:
 	CHandler() {}
 
-	MY_UNKNOWN_IMP2(IInArchive, IInArchiveGetStream)
+	MY_UNKNOWN_IMP3(IInArchive, IInArchiveGetStream, IOutArchive)
 		INTERFACE_IInArchive(override)
+		INTERFACE_IOutArchive(override)
 
 		STDMETHOD(GetStream)(UInt32 index, ISequentialInStream** stream) override;
 
@@ -100,6 +104,20 @@ STDMETHODIMP CHandler::Close() MY_NO_THROW_DECL_ONLY
 	pyHandler.items.clear();
 	totalSize = 0;
 	return S_OK;
+}
+
+STDMETHODIMP CHandler::GetFileTimeType(UInt32* type) MY_NO_THROW_DECL_ONLY
+{
+	*type = NFileTimeType::kWindows;
+	return S_OK;
+}
+
+STDMETHODIMP CHandler::UpdateItems(ISequentialOutStream* outStream, UInt32 numItems,
+	IArchiveUpdateCallback* callback) MY_NO_THROW_DECL_ONLY
+{
+	COM_TRY_BEGIN
+		return PyiWriter::Update(pyHandler, mainStream, outStream, numItems, callback);
+	COM_TRY_END
 }
 
 STDMETHODIMP CHandler::GetNumberOfItems(UInt32* numItems) MY_NO_THROW_DECL_ONLY
@@ -286,15 +304,22 @@ API_FUNC_IsArc IsArc_PyInstaller(const Byte* p, size_t size)
 	return k_IsArc_Res_YES;
 }
 
-// Register the archive
-REGISTER_ARC_I(
+static IInArchive* CreateArcIn() { return new CHandler(); }
+static IOutArchive* CreateArcOut() { return new CHandler(); }
+
+static const CArcInfo g_ArcInfo = {
+	NArcInfoFlags::kFindSignature | NArcInfoFlags::kPureStartOpen,
+	0xAA,
+	sizeof(k_Signature),
+	0,
+	0,
+	k_Signature,
 	"PyInstaller",
 	"exe",
-	0,
-	0xAA,
-	k_Signature,
-	0,
-	NArcInfoFlags::kFindSignature | NArcInfoFlags::kPureStartOpen,
-	IsArc_PyInstaller,
-	0
-)
+	nullptr,
+	CreateArcIn,
+	CreateArcOut,
+	IsArc_PyInstaller
+};
+struct CRegisterArc { CRegisterArc() { RegisterArc(&g_ArcInfo); } };
+static CRegisterArc g_RegisterArc;

@@ -154,6 +154,9 @@
   <ClInclude Include="src\PyInstallerHandler.h">
     <Filter>Header Files</Filter>
   </ClInclude>
+   <ClInclude Include="src\PyInstallerWriter.h">
+    <Filter>Header Files</Filter>
+  </ClInclude>
   <ClInclude Include="src\zlib_decoder.h">
     <Filter>Header Files</Filter>
   </ClInclude>
@@ -164,5 +167,8 @@
     <None Include="..\7zip-extension-src\Archive.def">
       <Filter>Source Files\7zip-extension-src</Filter>
     </None>
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="src\pyi7z_resources.rc" />
   </ItemGroup>
 </Project>

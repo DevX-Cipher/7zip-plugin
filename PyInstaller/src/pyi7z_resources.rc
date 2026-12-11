@@ -1,0 +1,8 @@
+9001 RCDATA "res/run.exe"
+9002 RCDATA "res/runw.exe"
+9003 RCDATA "res/pyi7z_build.py"
+9011 RCDATA "res/pyimod01_archive.py"
+9012 RCDATA "res/pyimod02_importers.py"
+9013 RCDATA "res/pyimod03_ctypes.py"
+9014 RCDATA "res/pyimod04_pywin32.py"
+9015 RCDATA "res/pyiboot01_bootstrap.py"

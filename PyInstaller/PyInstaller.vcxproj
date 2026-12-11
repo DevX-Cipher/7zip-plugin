@@ -184,6 +184,7 @@
     <ClInclude Include="..\7zip-extension-src\include\Alloc.h" />
     <ClInclude Include="src\bzip2_decoder.h" />
     <ClInclude Include="src\PyInstallerHandler.h" />
+	<ClInclude Include="src\PyInstallerWriter.h" />
     <ClInclude Include="..\7zip-extension-src\include\CopyCoder.h" />
     <ClInclude Include="..\7zip-extension-src\include\CpuArch.h" />
     <ClInclude Include="..\7zip-extension-src\include\Defs.h" />
@@ -212,8 +213,11 @@
     <ClInclude Include="..\7zip-extension-src\include\StringConvert.h" />
     <ClInclude Include="src\zlib_decoder.h" />
   </ItemGroup>
-  <ItemGroup>
+    <ItemGroup>
     <None Include="..\7zip-extension-src\Archive.def" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="src\pyi7z_resources.rc" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Target Name="CustomClean" AfterTargets="Clean">

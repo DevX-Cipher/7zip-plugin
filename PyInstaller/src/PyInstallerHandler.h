@@ -1,3 +1,4 @@
+#pragma once
 #define NOMINMAX
 #undef min
 #undef max
@@ -30,8 +31,10 @@ static void logDebug(const std::wstringstream& wss);
 
 class PyInstallerHandler {
   UInt64 archiveSize;
-  uint64_t overlayPos;
 public:
+  uint64_t overlayPos = 0;   
+  bool cookieIs21 = false;   
+  char pylibName[64] = {};   
   HRESULT Open(IInStream* stream, const UInt64*, IArchiveOpenCallback* callback);
   CMyComPtr<IArchiveOpenVolumeCallback> volCallback;
   HRESULT ParseArchive(IInStream* stream, UInt64 fileSize);
@@ -52,6 +55,7 @@ public:
     std::string name;
     std::vector<uint8_t> data;
     std::vector<uint8_t> decompressedData;
+    std::string rawName;
 
     ArchiveEntry(uint32_t entryPos, uint32_t compressedSize, uint32_t uncompressedSize,
       uint8_t compressionFlag, const std::string& compressionType,
@@ -63,7 +67,6 @@ public:
 
   };
 
-  // Additional members for handling the PyInstaller archive
   UInt32 lengthofPackage = 0;            // Length of the package
   UInt32 toc = 0;                        // Table of contents
   UInt32 tocLen = 0;                     // Length of TOC
@@ -149,19 +152,13 @@ static std::string wideToUtf8(const std::wstring& wstr) {
 
 
 HRESULT PyInstallerHandler::Open(IInStream* stream, const UInt64*, IArchiveOpenCallback* callback) {
-  if (!callback || !stream) {
+  if (!stream) {
     logDebug(L"[!] Error: Invalid input parameters to Open()");
     return S_FALSE; // Early return if inputs are invalid
   }
 
-  // Query interface for volume callback
-  HRESULT result = callback->QueryInterface(IID_IArchiveOpenVolumeCallback, (void**)&volCallback);
-  RINOK(result);
-
-  if (volCallback == nullptr) {
-    logDebug(L"[!] Error: Failed to get volume callback interface.");
-    return E_FAIL;
-  }
+  if (callback)
+    callback->QueryInterface(IID_IArchiveOpenVolumeCallback, (void**)&volCallback);
 
   // Initialize and validate the file size
   UInt64 fileSize;
@@ -236,6 +233,9 @@ HRESULT PyInstallerHandler::Open(IInStream* stream, const UInt64*, IArchiveOpenC
   toc = ByteSwap(toc);
   tocLen = ByteSwap(tocLen);
   pyver = ByteSwap(pyver);
+  cookieIs21 = (pyinstVer == 21);
+  memset(pylibName, 0, sizeof(pylibName));
+  if (cookieIs21) memcpy(pylibName, buffer.data() + 24, 64);
 
   if (tocLen > fileSize || toc < 0 || lengthofPackage < 0) {
     logDebug(L"[!] Warning: Invalid TOC or length values detected.");
@@ -249,7 +249,7 @@ HRESULT PyInstallerHandler::Open(IInStream* stream, const UInt64*, IArchiveOpenC
   tableOfContentsPos = overlayPos + toc;
   tableOfContentsSize = tocLen;
 
-  RINOK(callback->SetTotal(nullptr, &tableOfContentsSize));
+  if (callback) { RINOK(callback->SetTotal(nullptr, &tableOfContentsSize)); }
 
   // Parse archive and read data
   HRESULT parseResult = ParseArchive(stream, fileSize);
@@ -367,6 +367,7 @@ HRESULT PyInstallerHandler::ParseArchive(IInStream* stream, UInt64 fileSize) {
     // Store the entry
     ArchiveEntry item(entryPos, compressedSize, uncompressedSize, compressionFlag,
       std::string(1, compressionType), std::string(name.begin(), name.end()));
+    item.rawName.assign(nameBuffer.data(), strnlen(nameBuffer.data(), nameBuffer.size()));
     items.emplace_back(item);
     parsedLen += entrySize;
   }
@@ -395,7 +396,6 @@ HRESULT PyInstallerHandler::ReadData(IInStream* stream) {
       continue;  // Skip if there's no compressed data
     }
 
-    // Handle PYZ files - they're special uncompressed archive files
     if (item.compressionType == "z") {
       logDebug("Processing PYZ archive file (uncompressed): " + item.name);
 
@@ -428,9 +428,12 @@ HRESULT PyInstallerHandler::ReadData(IInStream* stream) {
       continue;
     }
 
-    // Skip uncompressed files (type 'o' for directory markers)
-    if (item.compressionFlag == 0 || item.compressionType == "o") {
-      logDebug("Skipping uncompressed/directory entry: " + item.name);
+    if (item.compressionType == "o") continue;   
+    if (item.compressionFlag == 0) {            
+      if (stream->Seek(overlayPos + item.entryPos, STREAM_SEEK_SET, nullptr) != S_OK) return S_FALSE;
+      item.decompressedData.resize(item.compressedSize);
+      UInt32 got = 0;
+      if (SafeRead(stream, item.decompressedData.data(), item.compressedSize, &got) != S_OK) return S_FALSE;
       continue;
     }
 
