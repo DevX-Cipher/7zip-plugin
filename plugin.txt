@@ -2,6 +2,7 @@ ClickTeamHandlerX64.dll|Open ClickTeam installers
 Exfat.dll|Open exFAT disk images
 InnoSetupX64.dll|Open Inno Setup installers
 InstallShield.dll|Open InstallShield packages
+NRO.dll|Open, edit and build Nintendo Switch homebrew (NRO)
 PSX.dll|Open PlayStation files
 PyInstaller.dll|Open, edit and build Python executables
 RPAHandler.dll|Open Ren'Py RPA archives
