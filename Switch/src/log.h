@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cwchar>
 
+// Flip to 1 to log in Release builds too.
 #ifndef NXFW_FORCE_LOG
 #define NXFW_FORCE_LOG 0
 #endif
@@ -16,6 +17,7 @@
 
 #define NXFW_LOG_FILE L"switch.log"
 
+// --- Internal logging helper: every level goes to one file ---
 inline void _writeLog(const wchar_t* level, const wchar_t* format, va_list args) {
   wchar_t* userProfile = nullptr;
   size_t len = 0;
@@ -23,7 +25,7 @@ inline void _writeLog(const wchar_t* level, const wchar_t* format, va_list args)
   if (err != 0 || !userProfile) return;
 
   std::wstring logFilePath = std::wstring(userProfile) + L"\\Desktop\\" + NXFW_LOG_FILE;
-  free(userProfile); 
+  free(userProfile); // _wdupenv_s allocates memory
 
   wchar_t buffer[2048];
   _vsnwprintf_s(buffer, _countof(buffer), _TRUNCATE, format, args);
@@ -40,6 +42,7 @@ inline void _writeLog(const wchar_t* level, const wchar_t* format, va_list args)
   }
 }
 
+// --- LogDebug / LogInfo / LogError ---
 inline void logDebug(const wchar_t* format, ...) {
   va_list args;
   va_start(args, format);
@@ -61,6 +64,7 @@ inline void logError(const wchar_t* format, ...) {
   va_end(args);
 }
 
+// --- Overloads for std::string/std::wstring ---
 inline void logDebug(const std::wstring& msg) { logDebug(L"%s", msg.c_str()); }
 inline void logDebug(const std::string& msg) { logDebug(L"%S", msg.c_str()); }
 
@@ -72,6 +76,7 @@ inline void logError(const std::string& msg) { logError(L"%S", msg.c_str()); }
 
 #else
 
+// --- No-op in release builds ---
 inline void logDebug(const wchar_t*, ...) {}
 inline void logInfo(const wchar_t*, ...) {}
 inline void logError(const wchar_t*, ...) {}

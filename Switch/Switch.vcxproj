@@ -178,7 +178,7 @@
     <ClCompile Include="..\7zip-extension-src\src\ArchiveExports.cpp" />
     <ClCompile Include="..\7zip-extension-src\src\CopyCoder.cpp" />
     <ClCompile Include="..\7zip-extension-src\src\DllExports2.cpp" />
-    <ClCompile Include="src\NRO.cpp" />
+    <ClCompile Include="src\SwitchHandler.cpp" />
     <ClCompile Include="..\7zip-extension-src\src\IntToString.cpp" />
     <ClCompile Include="..\7zip-extension-src\src\LimitedStreams.cpp" />
     <ClCompile Include="..\7zip-extension-src\src\MyString.cpp" />
@@ -192,6 +192,7 @@
     <ClInclude Include="..\7zip-extension-src\include\7zTypes.h" />
     <ClInclude Include="..\7zip-extension-src\include\Alloc.h" />
     <ClInclude Include="src\NRO.h" />
+    <ClInclude Include="src\NSP.h" />
     <ClInclude Include="src\log.h" />
     <ClInclude Include="..\7zip-extension-src\include\CopyCoder.h" />
     <ClInclude Include="..\7zip-extension-src\include\CpuArch.h" />

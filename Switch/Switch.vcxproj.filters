@@ -57,7 +57,7 @@
     <ClCompile Include="..\7zip-extension-src\src\DllExports2.cpp">
       <Filter>Source Files\7zip-extension-src</Filter>
     </ClCompile>
-    <ClCompile Include="src\NRO.cpp">
+    <ClCompile Include="src\SwitchHandler.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>
@@ -147,6 +147,9 @@
       <Filter>Header Files\7zip-extension-src</Filter>
     </ClInclude>
     <ClInclude Include="src\NRO.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\NSP.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\log.h">

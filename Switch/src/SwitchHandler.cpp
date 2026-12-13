@@ -1,5 +1,6 @@
 #define INITGUID
 #include <cwchar>
+#include <set>
 #include "Alloc.h"
 #include "ComTry.h"
 #include "MyCom.h"
@@ -11,6 +12,7 @@
 #include "StringConvert.h"
 #include "StreamUtils.h"
 #include "NRO.h"
+#include "NSP.h"
 
 using namespace NWindows;
 
@@ -317,12 +319,12 @@ namespace NArchive {
     static IOutArchive* CreateArcOut() { return new CHandler(); }
 
     static const CArcInfo g_ArcInfo_NRO = {
-      0,              
-      0xE5,           
-      0,              
-      0,             
       0,
-      nullptr,       
+      0xE5,
+      0,
+      0,
+      0,
+      nullptr,
       "Switch NRO",
       "nro",
       nullptr,
@@ -333,6 +335,243 @@ namespace NArchive {
 
     struct CRegisterArc_NRO { CRegisterArc_NRO() { RegisterArc(&g_ArcInfo_NRO); } };
     static CRegisterArc_NRO g_RegisterArc_NRO;
+
+  }
+
+  // ===================== Switch NSP (PFS0) =====================
+
+  namespace NNSP {
+
+    static const PROPID kProps[] = { kpidPath, kpidSize };
+    static const PROPID kArcProps[] = { kpidHostOS, kpidPhySize };
+
+    class CHandler :
+      public IInArchive,
+      public IOutArchive,
+      public CMyUnknownImp
+    {
+    public:
+      MY_UNKNOWN_IMP2(IInArchive, IOutArchive)
+        INTERFACE_IInArchive(override)
+        INTERFACE_IOutArchive(override)
+
+        NSPHandler m_nsp;
+    };
+
+    IMP_IInArchive_Props
+      IMP_IInArchive_ArcProps
+
+      STDMETHODIMP CHandler::GetArchiveProperty(PROPID propID, PROPVARIANT* value)
+    {
+      NCOM::CPropVariant prop;
+      switch (propID) {
+      case kpidHostOS: prop = L"Nintendo Switch NSP"; break;
+      case kpidPhySize: prop = (UInt64)m_nsp.archiveSize; break;
+      }
+      prop.Detach(value);
+      return S_OK;
+    }
+
+    STDMETHODIMP CHandler::Open(IInStream* stream, const UInt64*, IArchiveOpenCallback*)
+    {
+      COM_TRY_BEGIN
+        Close();
+      if (!stream) return S_FALSE;
+      HRESULT hr = m_nsp.Open(stream);
+      if (hr != S_OK) { m_nsp.Close(); return (FAILED(hr) ? hr : S_FALSE); }
+      return S_OK;
+      COM_TRY_END
+    }
+
+    STDMETHODIMP CHandler::Close()
+    {
+      m_nsp.Close();
+      return S_OK;
+    }
+
+    STDMETHODIMP CHandler::GetNumberOfItems(UInt32* numItems)
+    {
+      if (!numItems) return E_POINTER;
+      *numItems = (UInt32)m_nsp.items.size();
+      return S_OK;
+    }
+
+    STDMETHODIMP CHandler::GetProperty(UInt32 index, PROPID propID, PROPVARIANT* value)
+    {
+      if (!value) return E_POINTER;
+      NCOM::CPropVariant prop;
+      if (index < m_nsp.items.size()) {
+        const auto& it = m_nsp.items[index];
+        switch (propID) {
+        case kpidPath: {
+          AString a(it.path.c_str());
+          prop = MultiByteToUnicodeString(a, CP_UTF8);
+          break;
+        }
+        case kpidSize: prop = (UInt64)it.size; break;
+        }
+      }
+      prop.Detach(value);
+      return S_OK;
+    }
+
+    STDMETHODIMP CHandler::Extract(const UInt32* indices, UInt32 numItems, Int32 testMode, IArchiveExtractCallback* extractCallback)
+    {
+      COM_TRY_BEGIN
+        bool allFiles = (numItems == (UInt32)(Int32)-1);
+      if (allFiles) numItems = (UInt32)m_nsp.items.size();
+      if (numItems == 0) return S_OK;
+
+      UInt64 total = 0;
+      for (UInt32 i = 0; i < numItems; i++) {
+        UInt32 idx = allFiles ? i : indices[i];
+        if (idx < m_nsp.items.size()) total += m_nsp.items[idx].size;
+      }
+      RINOK(extractCallback->SetTotal(total));
+
+      UInt64 done = 0;
+      for (UInt32 i = 0; i < numItems; i++) {
+        UInt32 idx = allFiles ? i : indices[i];
+        RINOK(extractCallback->SetCompleted(&done));
+        if (idx >= m_nsp.items.size()) continue;
+
+        Int32 askMode = testMode ? NExtract::NAskMode::kTest : NExtract::NAskMode::kExtract;
+        CMyComPtr<ISequentialOutStream> outStream;
+        RINOK(extractCallback->GetStream(idx, &outStream, askMode));
+        if (!testMode && !outStream) continue;
+
+        RINOK(extractCallback->PrepareOperation(askMode));
+        HRESULT hr = m_nsp.ExtractFile(idx, outStream, extractCallback, done);
+        if (FAILED(hr)) return hr;
+        outStream.Release();
+        done += m_nsp.items[idx].size;
+        RINOK(extractCallback->SetOperationResult(hr == S_OK
+          ? NExtract::NOperationResult::kOK
+          : NExtract::NOperationResult::kDataError));
+      }
+      return S_OK;
+      COM_TRY_END
+    }
+
+    STDMETHODIMP CHandler::GetFileTimeType(UInt32* type)
+    {
+      if (!type) return E_POINTER;
+      *type = NFileTimeType::kWindows;
+      return S_OK;
+    }
+
+    // Data is streamed, so large NSPs are never held in memory
+    STDMETHODIMP CHandler::UpdateItems(ISequentialOutStream* outStream, UInt32 numItems, IArchiveUpdateCallback* callback)
+    {
+      COM_TRY_BEGIN
+        if (!outStream || !callback) return E_FAIL;
+
+      NSPWriter writer;
+      std::set<std::string> seen;
+      UInt64 total = 0;
+
+      // Pass 1: names and sizes, needed for the header
+      for (UInt32 i = 0; i < numItems; i++) {
+        Int32 newData = 0, newProps = 0;
+        UInt32 indexInArchive = (UInt32)-1;
+        RINOK(callback->GetUpdateItemInfo(i, &newData, &newProps, &indexInArchive));
+
+        NCOM::CPropVariant prop;
+        RINOK(callback->GetProperty(i, kpidIsDir, &prop));
+        if (prop.vt == VT_BOOL && prop.boolVal != VARIANT_FALSE) continue;   // PFS0 has no folders
+        prop.Clear();
+
+        NSPWriter::Item item;
+        item.updateIndex = i;
+        item.fromArchive = !newData;
+
+        if (item.fromArchive || !newProps) {
+          if (indexInArchive >= m_nsp.items.size()) return E_FAIL;
+        }
+
+        if (newProps) {
+          RINOK(callback->GetProperty(i, kpidPath, &prop));
+          if (prop.vt != VT_BSTR) return E_INVALIDARG;
+          AString apath = UnicodeStringToMultiByte(UString(prop.bstrVal), CP_UTF8);
+          std::string path = apath.Ptr();
+          size_t slash = path.find_last_of("/\\");
+          if (slash != std::string::npos) path = path.substr(slash + 1);
+          item.name = NSPHandler::SafeName(path);
+          prop.Clear();
+        }
+        else
+          item.name = m_nsp.items[indexInArchive].path;
+
+        if (item.fromArchive) {
+          item.srcIndex = indexInArchive;
+          item.size = m_nsp.items[indexInArchive].size;
+        }
+        else {
+          RINOK(callback->GetProperty(i, kpidSize, &prop));
+          if (prop.vt != VT_UI8) return E_INVALIDARG;
+          item.size = prop.uhVal.QuadPart;
+        }
+
+        if (!seen.insert(item.name).second) {
+          logDebug(L"NSP: two files have the same name");
+          return E_INVALIDARG;
+        }
+        total += item.size;
+        writer.items.push_back(item);
+      }
+
+      std::vector<Byte> header;
+      RINOK(writer.BuildHeader(header));
+      RINOK(callback->SetTotal(total));
+      RINOK(WriteStream(outStream, header.data(), header.size()));
+
+      // Pass 2: file data, in the same order as the header
+      UInt64 done = 0;
+      for (const auto& item : writer.items) {
+        HRESULT hr = S_OK;
+        if (item.fromArchive)
+          hr = m_nsp.ExtractFile(item.srcIndex, outStream, callback, done);
+        else {
+          CMyComPtr<ISequentialInStream> in;
+          RINOK(callback->GetStream(item.updateIndex, &in));
+          if (!in) return E_FAIL;
+          hr = NspCopy(in, outStream, item.size, callback, done);
+        }
+        if (hr != S_OK) return FAILED(hr) ? hr : E_FAIL;
+        if (!item.fromArchive)
+          RINOK(callback->SetOperationResult(NArchive::NUpdate::NOperationResult::kOK));
+        done += item.size;
+      }
+      return S_OK;
+      COM_TRY_END
+    }
+
+    API_FUNC_IsArc IsArc_NSP(const Byte* p, size_t size)
+    {
+      if (size < 4) return k_IsArc_Res_NEED_MORE;
+      return memcmp(p, "PFS0", 4) == 0 ? k_IsArc_Res_YES : k_IsArc_Res_NO;
+    }
+
+    static IInArchive* CreateArcIn() { return new CHandler(); }
+    static IOutArchive* CreateArcOut() { return new CHandler(); }
+
+    static const CArcInfo g_ArcInfo_NSP = {
+      0,
+      0xE6,           // must not clash with another format ID
+      0,
+      0,
+      0,
+      nullptr,
+      "Switch NSP",
+      "nsp",
+      nullptr,
+      CreateArcIn,
+      CreateArcOut,
+      IsArc_NSP
+    };
+
+    struct CRegisterArc_NSP { CRegisterArc_NSP() { RegisterArc(&g_ArcInfo_NSP); } };
+    static CRegisterArc_NSP g_RegisterArc_NSP;
 
   }
 }
