@@ -16,66 +16,55 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - uses: ilammy/msvc-dev-cmd@v1
 
-      - name: Build and release changed DLLs
+      - name: Build new versions
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # folder = dll name
-          $dlls = @{
-            'ClickTeam'     = 'ClickTeamHandlerX64'
-            'Exfat'         = 'Exfat'
-            'InnoSetup'     = 'InnoSetupX64'
-            'InstallShield' = 'InstallShield'
-            'PAK'           = 'PakX64'
-            'PSX'           = 'PSX'
-            'PyInstaller'   = 'PyInstaller'
-            'RPAHandler'    = 'RPAHandler'
-            'Switch'        = 'Switch'
-            'UPXHandler'    = 'UPXX64'
-          }
+          $props = @('/p:Configuration=Release', '/p:Platform=x64', "/p:SolutionDir=$PWD\")
 
           [xml]$slnx = Get-Content BuildAll.slnx -Raw
-          $projects = $slnx.SelectNodes('//Project').Path
+          $projects = @{}
+          foreach ($p in $slnx.SelectNodes('//Project').Path) {
+            $target = "$(msbuild $p -nologo -getProperty:TargetName @props)".Trim()
+            $projects[$target] = $p
+          }
 
-          # the one page that holds all the dlls
           gh release view all-dlls *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create all-dlls --title "All DLLs" --notes "Newest build of every DLL" --target $env:GITHUB_SHA --latest
+            gh release create all-dlls --title "All DLLs" --notes "" --target $env:GITHUB_SHA --latest
             if ($LASTEXITCODE -ne 0) { throw "Could not create All DLLs release" }
           }
-          $assets = gh release view all-dlls --json assets --jq '.assets[].name'
+          $release = gh release view all-dlls --json 'body,assets' | ConvertFrom-Json
 
-          foreach ($folder in $dlls.Keys) {
-            $name = $dlls[$folder]
-            $dll = "x64\Release\$name.dll"
-            $last = git tag --list "$name-v*" --sort=-version:refname | Select-Object -First 1
-            $tag = "$name-v1.0.0"
+          # versions already built
+          $built = @{}
+          foreach ($line in $release.body -split "`r?`n") {
+            if ($line -match '^- (\S+) (\S+)$') { $built[$Matches[1]] = $Matches[2] }
+          }
 
-            if ($last) {
-              git diff --quiet $last HEAD -- $folder 7zip-extension-src
-              if ($LASTEXITCODE -eq 0 -and $assets -contains "$name.dll") { Write-Host "skip $name"; continue }
-              $v = [version]($last -replace '^.*-v', '')
-              $tag = "$name-v$($v.Major).$($v.Minor).$($v.Build + 1)"
-            }
+          foreach ($line in Get-Content versions.txt) {
+            if (-not $line.Trim()) { continue }
+            $name, $version = $line.Trim() -split '\s+'
 
-            # build only this project
-            $proj = $projects | Where-Object { ($_ -replace '\\','/') -like "$folder/*" }
-            if (-not $proj) { throw "No project for $folder in BuildAll.slnx" }
-            foreach ($p in $proj) {
-              msbuild $p /p:Configuration=Release /p:Platform=x64 "/p:SolutionDir=$PWD\"
-              if ($LASTEXITCODE -ne 0) { throw "Build failed for $name" }
-            }
+            if ($built[$name] -eq $version) { Write-Host "skip $name $version"; continue }
 
-            gh release upload all-dlls $dll --clobber
+            $proj = $projects[$name]
+            if (-not $proj) { throw "No project builds '$name'. Found: $($projects.Keys -join ', ')" }
+
+            msbuild $proj @props
+            if ($LASTEXITCODE -ne 0) { throw "Build failed for $name" }
+
+            gh release upload all-dlls "x64\Release\$name.dll" --clobber
             if ($LASTEXITCODE -ne 0) { throw "Upload failed for $name" }
 
-            gh release create $tag $dll --title $tag --notes "Updated $name" --target $env:GITHUB_SHA --latest=false
-            if ($LASTEXITCODE -ne 0) { throw "Release failed for $name" }
+            # remember what has been built
+            $built[$name] = $version
+            $built.Keys | Sort-Object | ForEach-Object { "- $_ $($built[$_])" } | Set-Content "$env:RUNNER_TEMP\notes.md"
+            gh release edit all-dlls --notes-file "$env:RUNNER_TEMP\notes.md"
+            if ($LASTEXITCODE -ne 0) { throw "Could not save versions" }
           }
           exit 0

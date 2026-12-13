@@ -1,0 +1,10 @@
+ClickTeamHandlerX64 1.0.0
+Exfat               1.0.0
+InnoSetupX64        1.0.0
+InstallShield       1.0.0
+PakX64              1.0.0
+PSX                 1.0.0
+PyInstaller         1.0.0
+RPAHandler          1.0.0
+Switch              1.0.0
+UPXX64              1.0.0
