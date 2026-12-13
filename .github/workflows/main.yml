@@ -8,67 +8,74 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-release
+
 jobs:
   build:
     runs-on: windows-latest
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Setup Visual Studio
-        uses: ilammy/msvc-dev-cmd@v1
+      - uses: ilammy/msvc-dev-cmd@v1
 
-      - name: Determine Next Version
-        id: version
+      - name: Build and release changed DLLs
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git fetch --tags
-
-          $latest = git tag --sort=-version:refname |
-            Where-Object { $_ -match '^v\d+\.\d+\.\d+$' } |
-            Select-Object -First 1
-
-          if (-not $latest) {
-            $newVersion = "v1.0.0"
-          }
-          else {
-            $parts = $latest.Substring(1).Split('.')
-
-            $major = [int]$parts[0]
-            $minor = [int]$parts[1]
-            $patch = [int]$parts[2] + 1
-
-            $newVersion = "v$major.$minor.$patch"
+          # folder = dll name
+          $dlls = @{
+            'ClickTeam'     = 'ClickTeamHandlerX64'
+            'Exfat'         = 'Exfat'
+            'InnoSetup'     = 'InnoSetupX64'
+            'InstallShield' = 'InstallShield'
+            'PAK'           = 'PakX64'
+            'PSX'           = 'PSX'
+            'PyInstaller'   = 'PyInstaller'
+            'RPAHandler'    = 'RPAHandler'
+            'Switch'        = 'Switch'
+            'UPXHandler'    = 'UPXX64'
           }
 
-          echo "version=$newVersion" >> $env:GITHUB_OUTPUT
+          [xml]$slnx = Get-Content BuildAll.slnx -Raw
+          $projects = $slnx.SelectNodes('//Project').Path
 
-      - name: Create Tag
-        shell: pwsh
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # the one page that holds all the dlls
+          gh release view all-dlls *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create all-dlls --title "All DLLs" --notes "Newest build of every DLL" --target $env:GITHUB_SHA --latest
+            if ($LASTEXITCODE -ne 0) { throw "Could not create All DLLs release" }
+          }
+          $assets = gh release view all-dlls --json assets --jq '.assets[].name'
 
-          git tag "${{ steps.version.outputs.version }}"
-          git push origin "${{ steps.version.outputs.version }}"
+          foreach ($folder in $dlls.Keys) {
+            $name = $dlls[$folder]
+            $dll = "x64\Release\$name.dll"
+            $last = git tag --list "$name-v*" --sort=-version:refname | Select-Object -First 1
+            $tag = "$name-v1.0.0"
 
-      - name: Build Solution
-        shell: cmd
-        run: |
-          msbuild BuildAll.slnx /p:Configuration=Release /p:Platform=x64
+            if ($last) {
+              git diff --quiet $last HEAD -- $folder 7zip-extension-src
+              if ($LASTEXITCODE -eq 0 -and $assets -contains "$name.dll") { Write-Host "skip $name"; continue }
+              $v = [version]($last -replace '^.*-v', '')
+              $tag = "$name-v$($v.Major).$($v.Minor).$($v.Build + 1)"
+            }
 
-      - name: Verify Output
-        shell: pwsh
-        run: |
-          Get-ChildItem x64\Release\*.dll
+            # build only this project
+            $proj = $projects | Where-Object { ($_ -replace '\\','/') -like "$folder/*" }
+            if (-not $proj) { throw "No project for $folder in BuildAll.slnx" }
+            foreach ($p in $proj) {
+              msbuild $p /p:Configuration=Release /p:Platform=x64 "/p:SolutionDir=$PWD\"
+              if ($LASTEXITCODE -ne 0) { throw "Build failed for $name" }
+            }
 
-      - name: Create Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.version.outputs.version }}
-          name: ${{ steps.version.outputs.version }}
-          files: |
-            x64\Release\*.dll
+            gh release upload all-dlls $dll --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Upload failed for $name" }
+
+            gh release create $tag $dll --title $tag --notes "Updated $name" --target $env:GITHUB_SHA --latest=false
+            if ($LASTEXITCODE -ne 0) { throw "Release failed for $name" }
+          }
+          exit 0
