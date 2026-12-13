@@ -191,8 +191,10 @@
   <ItemGroup>
     <ClInclude Include="..\7zip-extension-src\include\7zTypes.h" />
     <ClInclude Include="..\7zip-extension-src\include\Alloc.h" />
+	<ClInclude Include="src\SwitchHandler.h" />
     <ClInclude Include="src\NRO.h" />
     <ClInclude Include="src\NSP.h" />
+	<ClInclude Include="src\XCI.h" />
     <ClInclude Include="src\log.h" />
     <ClInclude Include="..\7zip-extension-src\include\CopyCoder.h" />
     <ClInclude Include="..\7zip-extension-src\include\CpuArch.h" />
