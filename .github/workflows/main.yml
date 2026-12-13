@@ -46,9 +46,10 @@ jobs:
             if ($line -match '^- (\S+) (\S+)$') { $built[$Matches[1]] = $Matches[2] }
           }
 
-          foreach ($line in Get-Content versions.txt) {
+          # plugins.txt format: Name|Version|Description
+          foreach ($line in Get-Content plugins.txt) {
             if (-not $line.Trim()) { continue }
-            $name, $version = $line.Trim() -split '\s+'
+            $name, $version, $null = $line -split '\|' | ForEach-Object { $_.Trim() }
 
             if ($built[$name] -eq $version) { Write-Host "skip $name $version"; continue }
 
