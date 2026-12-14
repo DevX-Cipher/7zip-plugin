@@ -150,7 +150,6 @@ static std::string wideToUtf8(const std::wstring& wstr) {
   return strTo;
 }
 
-
 HRESULT PyInstallerHandler::Open(IInStream* stream, const UInt64*, IArchiveOpenCallback* callback) {
   if (!stream) {
     logDebug(L"[!] Error: Invalid input parameters to Open()");
@@ -200,21 +199,21 @@ HRESULT PyInstallerHandler::Open(IInStream* stream, const UInt64*, IArchiveOpenC
   }
 
   // Read version info
-  RINOK(stream->Seek(cookiePos + 8, STREAM_SEEK_SET, nullptr));
+  RINOK(stream->Seek(cookiePos + 24, STREAM_SEEK_SET, nullptr));
   char versionBuffer[64];
   UInt32 bytesRead = 0;
   RINOK(stream->Read(versionBuffer, sizeof(versionBuffer), &bytesRead));
 
-  if (bytesRead < sizeof(uint32_t)) {
+  if (bytesRead == 0 && cookiePos + 24 < fileSize) {
     logDebug(L"[!] Warning: Insufficient data read for the PyInstaller version");
     return S_FALSE;
   }
 
-  uint32_t pyinstVer = (std::string(versionBuffer, 64).find("python") != std::string::npos) ? 21 : 20;
+  uint32_t pyinstVer = (std::string(versionBuffer, bytesRead).find("python") != std::string::npos) ? 21 : 20;
 
   // Read main buffer
   RINOK(stream->Seek(cookiePos, STREAM_SEEK_SET, nullptr));
-  const size_t bufferSize = (pyinstVer == 20) ? 32 : 88;
+  const size_t bufferSize = (pyinstVer == 20) ? 24 : 88;
   std::vector<char> buffer(bufferSize);
   RINOK(stream->Read(buffer.data(), bufferSize, &bytesRead));
 
@@ -264,7 +263,6 @@ HRESULT PyInstallerHandler::Open(IInStream* stream, const UInt64*, IArchiveOpenC
 
   return S_OK;
 }
-
 
 HRESULT PyInstallerHandler::ParseArchive(IInStream* stream, UInt64 fileSize) {
   HRESULT result = stream->Seek(tableOfContentsPos, STREAM_SEEK_SET, nullptr);

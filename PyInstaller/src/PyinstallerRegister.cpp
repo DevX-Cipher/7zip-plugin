@@ -50,30 +50,6 @@ STDMETHODIMP CHandler::Open(IInStream* inStream, const UInt64* maxCheckStartPosi
 			return S_FALSE;
 		RINOK(inStream->Seek(0, STREAM_SEEK_SET, nullptr));
 
-		// Get file name and verify .exe extension
-		CMyComPtr<IArchiveOpenVolumeCallback> volumeCallback;
-		RINOK(callback->QueryInterface(IID_IArchiveOpenVolumeCallback, (void**)&volumeCallback));
-		if (!volumeCallback)
-			return S_FALSE;
-
-		UString name;
-		{
-			NWindows::NCOM::CPropVariant prop;
-			RINOK(volumeCallback->GetProperty(kpidName, &prop));
-			if (prop.vt != VT_BSTR)
-				return S_FALSE;
-			name = prop.bstrVal;
-		}
-
-		// Check for .exe extension
-		int dotPos = name.ReverseFind_Dot();
-		if (dotPos == -1)
-			return S_FALSE;
-
-		const UString ext = name.Ptr(dotPos + 1);
-		if (!StringsAreEqualNoCase_Ascii(ext, "exe"))
-			return S_FALSE;
-
 		// Open with PyInstaller handler
 		RINOK(pyHandler.Open(inStream, nullptr, callback));
 
@@ -298,9 +274,6 @@ API_FUNC_IsArc IsArc_PyInstaller(const Byte* p, size_t size)
 {
 	if (size < 8)
 		return k_IsArc_Res_NEED_MORE;
-
-	// PyInstaller magic can be anywhere in the file, typically at the end
-	// Just return YES if we have enough data to check
 	return k_IsArc_Res_YES;
 }
 
