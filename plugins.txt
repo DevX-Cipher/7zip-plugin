@@ -1,6 +1,6 @@
 ClickTeamHandlerX64|1.0.0|Open ClickTeam installers
 Exfat|1.0.0|Open exFAT disk images
-InnoSetupX64|1.0.0|Open Inno Setup installers
+InnoSetupX64|1.0.1|Open Inno Setup installers
 InstallShield|1.0.0|Open InstallShield packages
 PakX64|1.0.0|Open PAK archives
 PSX|1.0.0|Open PlayStation files
@@ -8,4 +8,4 @@ PyInstaller|1.0.1|Open, edit and build Python executables
 RPAHandler|1.0.0|Open Ren'Py RPA archives
 Switch|1.0.2|Open, edit and build Nintendo Switch homebrew (NRO)
 UPXX64|1.0.0|Open UPX-packed executables
-UnityX64|1.0.0|Open Unity assets and bundles
+UnityX64|1.0.1|Open Unity assets and bundles

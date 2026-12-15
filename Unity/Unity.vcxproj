@@ -196,6 +196,7 @@
   <ItemGroup>
     <ClInclude Include="src\UnityParse.h" />
     <ClInclude Include="src\UnityTexture.h" />
+	<ClInclude Include="src\UnityMesh.h" />
     <ClInclude Include="src\log.h" />
     <ClInclude Include="..\7zip-extension-src\include\7zTypes.h" />
     <ClInclude Include="..\7zip-extension-src\include\Alloc.h" />

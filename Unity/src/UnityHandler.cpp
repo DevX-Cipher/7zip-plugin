@@ -73,6 +73,7 @@ namespace NUnity {
       _cached = (size_t)-1;
       _stream.Release();
       _streams.clear();
+      _window.clear();
       FileSize = 0;
       Bundle = false;
     }
@@ -106,6 +107,32 @@ namespace NUnity {
     {
       if (e.isTexture)
         return ExtractTexture(e, out);
+      if (e.isMesh)
+      {
+        std::string obj;
+        if (!MeshToObj(e.mesh, obj))
+          return S_FALSE;
+        return out ? WriteStream(out, obj.data(), obj.size()) : S_OK;
+      }
+      if (!e.source.empty())
+      {
+        IInStream* source = Opened(e.source);
+        if (!source)
+          return S_FALSE;
+        RINOK(source->Seek((Int64)e.offset, STREAM_SEEK_SET, NULL));
+        CByteBuffer chunk(1 << 20);
+        for (uint64_t done = 0; done < e.size;)
+        {
+          const size_t n = (size_t)std::min<uint64_t>(e.size - done, chunk.Size());
+          RINOK(ReadStream_FALSE(source, chunk, n));
+          if (out)
+          {
+            RINOK(WriteStream(out, chunk, n));
+          }
+          done += n;
+        }
+        return S_OK;
+      }
       if (!Bundle)
       {
         CByteBuffer chunk(1 << 20);
@@ -154,7 +181,10 @@ namespace NUnity {
       CMyComPtr<IInStream> stream;
       UInt64 size = 0;
     };
-    std::vector<CStreamFile> _streams;           
+
+    std::vector<CStreamFile> _streams;   
+    std::vector<uint8_t> _window;
+    uint64_t _windowOff = 0;
 
     const CStreamFile* FindStream(IArchiveOpenCallback* callback, const std::string& name)
     {
@@ -181,10 +211,74 @@ namespace NUnity {
       return f.stream ? &_streams.back() : NULL;
     }
 
+    IInStream* Opened(const std::string& name)
+    {
+      for (const CStreamFile& f : _streams)
+        if (f.name == name)
+          return f.stream;
+      return NULL;
+    }
+
+    bool MeshToObj(const CMesh& m, std::string& obj)
+    {
+      IInStream* source = m.stream.empty() ? (IInStream*)_stream : Opened(m.stream);
+      if (!source || m.indexSize > (1u << 28) || m.dataSize > (1u << 28))
+        return false;
+      std::vector<uint8_t> idx((size_t)m.indexSize), data((size_t)m.dataSize);
+      if (!ReadAt(m.indexAt, idx.data(), idx.size())
+        || source->Seek((Int64)m.dataAt, STREAM_SEEK_SET, NULL) != S_OK
+        || ReadStream_FALSE(source, data.data(), data.size()) != S_OK)
+        return false;
+      return BuildObj(m, idx.data(), idx.size(), data.data(), data.size(), obj);
+    }
+
+    const char* MeshProblem(IArchiveOpenCallback* callback, const CMesh& m)
+    {
+      if (!m.stream.empty())
+      {
+        const CStreamFile* f = FindStream(callback, m.stream);
+        if (!f || m.dataAt > f->size || m.dataSize > f->size - m.dataAt)
+          return ".noress";
+      }
+      if (m.channels.empty() || m.channels[0].dim < 3)
+        return ".nopositions";
+      for (const CSubMesh& s : m.subs)
+        if (s.topology == 0 && s.count >= 3)
+          return NULL;
+      return ".notriangles";
+    }
+
     void ResolveTextures(IArchiveOpenCallback* callback)
     {
       for (CEntry& e : Items)
       {
+        if (e.isMesh)
+        {
+          const char* problem = e.mesh.text.empty() ? MeshProblem(callback, e.mesh) : NULL;
+          if (problem)
+          {
+            e.path.insert(e.path.size() - 4, problem);
+            e.isMesh = false;
+          }
+          else
+            e.path.replace(e.path.size() - 4, 4, e.mesh.text.empty() ? ".obj" : ".mtl");
+          continue;
+        }
+
+        if (!e.source.empty())
+        {
+          const CStreamFile* f = FindStream(callback, e.source);
+          if (f && e.srcOffset <= f->size && e.srcSize <= f->size - e.srcOffset)
+          {
+            e.offset = e.srcOffset;
+            e.size = e.srcSize;
+            e.path.replace(e.path.size() - 4, 4, ".fsb");
+          }
+          else
+            e.source.clear();
+          continue;
+        }
+
         if (!e.tex.size)
           continue;
         if (!e.tex.stream.empty())
@@ -197,15 +291,15 @@ namespace NUnity {
           }
         }
 
-        if (!NUnity::IsBlockCompressed(e.tex.format)
+        if (!IsDdsSupported(e.tex.format)
           || e.tex.width == 0 || e.tex.height == 0
-          || e.tex.size < NUnity::MipSize(e.tex.format, e.tex.width, e.tex.height))
+          || e.tex.size < MipSize(e.tex.format, e.tex.width, e.tex.height))
           continue;
 
         UseDds(e);
       }
     }
-
+    
     HRESULT ExtractTexture(const CEntry& e, ISequentialOutStream* out)
     {
       IInStream* source = nullptr;
@@ -234,10 +328,32 @@ namespace NUnity {
       return WriteStream(out, dds.data(), dds.size());
     }
 
-    bool ReadAt(uint64_t off, void* data, size_t size)
+    bool ReadDirect(uint64_t off, void* data, size_t size)
     {
       return _stream->Seek((Int64)off, STREAM_SEEK_SET, NULL) == S_OK
         && ReadStream_FALSE(_stream, data, size) == S_OK;
+    }
+
+    bool ReadAt(uint64_t off, void* data, size_t size)
+    {
+      const size_t kWindow = 1 << 16;
+      if (size >= kWindow)
+        return ReadDirect(off, data, size);
+      if (off < _windowOff || off + size > _windowOff + _window.size())
+      {
+        if (off > FileSize || size > FileSize - off)
+          return false;
+        _window.resize((size_t)std::min<uint64_t>(kWindow, FileSize - off));
+        _windowOff = off;
+        if (!ReadDirect(off, _window.data(), _window.size()))
+        {
+          _window.clear();
+          return false;
+        }
+      }
+      if (size)
+        memcpy(data, _window.data() + (size_t)(off - _windowOff), size);
+      return true;
     }
 
     HRESULT LoadBlock(size_t i)
@@ -370,7 +486,7 @@ namespace NUnity {
       prop = path;
       break;
     }
-    case kpidSize: prop = (UInt64)item.size; break;
+    case kpidSize: if (!item.isMesh) prop = (UInt64)item.size; break;
     }
     prop.Detach(value);
     return S_OK;
@@ -438,7 +554,7 @@ namespace NUnity {
     if (index >= _reader.Items.size())
       return E_INVALIDARG;
     const CEntry& item = _reader.Items[index];
-    if (item.size > kMaxSize)
+    if (item.isMesh || item.size > kMaxSize)
       return E_NOTIMPL;
     CMemInStream* spec = new CMemInStream;
     CMyComPtr<ISequentialInStream> result = spec;

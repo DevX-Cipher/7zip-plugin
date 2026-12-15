@@ -176,6 +176,9 @@
     <ClInclude Include="src\UnityTexture.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+	<ClInclude Include="src\UnityMesh.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="src\log.h">
       <Filter>Header Files</Filter>
     </ClInclude>

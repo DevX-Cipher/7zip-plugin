@@ -7,9 +7,10 @@
 #include <string>
 #include <vector>
 
-#include "LzmaDec.h"   
 #include "Alloc.h"     
 #include "UnityTexture.h"
+#include "UnityMesh.h"
+#include "LzmaDec.h"
 
 namespace NUnity {
 
@@ -115,12 +116,16 @@ namespace NUnity {
 
   struct CEntry
   {
-    std::string path;          
-    uint64_t offset = 0;       
+    std::string path;
+    uint64_t offset = 0;
     uint64_t size = 0;
     bool textAsset = false;
-    bool isTexture = false;    
+    bool isTexture = false;
     CTexture tex;
+    bool isMesh = false;
+    CMesh mesh;
+    std::string source;        
+    uint64_t srcOffset = 0, srcSize = 0;
   };
 
   struct CBlock
@@ -490,8 +495,10 @@ namespace NUnity {
         e.path.insert(e.path.size() - 4, ".fmt" + std::to_string(e.tex.format));
         e.tex = CTexture();
       }
+      ParseExtras(read, e, classId, h.big, major);
       entries.push_back(e);
     }
+    LinkMeshFilters(read, entries, h.big);
     return true;
   }
 }

@@ -47,6 +47,12 @@
     <ClCompile Include="..\7zip-extension-src\src\Alloc.c">
       <Filter>Source Files\7zip-extension-src</Filter>
     </ClCompile>
+    <ClCompile Include="..\7zip-extension-src\src\LzmaDec.c">
+      <Filter>Source Files\7zip-extension-src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\7zip-extension-src\src\Lzma2Dec.c">
+      <Filter>Source Files\7zip-extension-src</Filter>
+    </ClCompile>
     <ClCompile Include="..\7zip-extension-src\src\LimitedStreams.cpp">
       <Filter>Source Files\7zip-extension-src</Filter>
     </ClCompile>
@@ -61,6 +67,12 @@
     </ClCompile>
     <ClCompile Include="src\innosetuphandler.cpp">
       <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\7zip-extension-src\include\Lzma2Dec.h">
+      <Filter>Header Files\7zip-extension-src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\7zip-extension-src\include\LzmaDec.h">
+      <Filter>Header Files\7zip-extension-src</Filter>
     </ClCompile>
   </ItemGroup>
   <!-- 7zip-extension-src headers -->
@@ -157,9 +169,6 @@
     </ClInclude>
     <ClInclude Include="..\7zip-extension-src\include\robin_hood.h">
       <Filter>Header Files\7zip-extension-src</Filter>
-    </ClInclude>
-    <ClInclude Include="src\lzmadecoder.h">
-      <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\xbinary.h">
       <Filter>Header Files</Filter>

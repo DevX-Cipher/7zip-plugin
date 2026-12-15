@@ -8,10 +8,11 @@
 #include <string>
 #include <vector>
 
+#include "LzmaDec.h"
+#include "Lzma2Dec.h"
 #include "IArchive.h"
 #include "MyCom.h"
 #include <chrono>
-#include "lzmadecoder.h"  
 
 namespace {
 	inline void DbgLog(const char* fmt, ...)
@@ -24,7 +25,6 @@ namespace {
 		OutputDebugStringA(buf);
 	}
 }
-
 
 class InnoSetupInstallerHandler {
 public:
@@ -102,7 +102,7 @@ private:
 
 	OffsetTable FindOffsetTable();                                           // _findOffsetTable
 	std::vector<char> StripCRCChunks(const std::vector<char>& data);         // _stripCRCChunks
-	std::vector<char> DecompressLZMA1(const std::vector<char>& data);        // _decompressLZMA1
+	std::vector<char> DecompressLZMA1(const std::vector<char>& baData, size_t expectedSize = 0);
 	std::vector<char> ReadBlockStream(UInt64 offset, UInt64* consumed);      // _readBlockStream
 	std::string ReadWideString(const std::vector<char>& data, int32_t offset, int32_t* newOffset);  // _readWideString
 	std::vector<DataEntry> ParseDataEntries(const std::vector<char>& block2);                        // _parseDataEntries
@@ -124,7 +124,6 @@ namespace {
 	}
 
 }  // namespace
-
 
 UInt64 InnoSetupInstallerHandler::GetSize()
 {
@@ -417,42 +416,117 @@ std::vector<char> InnoSetupInstallerHandler::StripCRCChunks(const std::vector<ch
 	return baResult;
 }
 
-std::vector<char> InnoSetupInstallerHandler::DecompressLZMA1(const std::vector<char>& baData)
+std::vector<char> InnoSetupInstallerHandler::DecompressLZMA1(const std::vector<char>& baData, size_t expectedSize)
 {
-	if (baData.size() < 6) {
-		return std::vector<char>();
-	}
+	if (baData.size() < 6)
+		return {};
 
-	uint32_t nDictSize = (uint8_t)baData[1] | ((uint32_t)(uint8_t)baData[2] << 8)
-		| ((uint32_t)(uint8_t)baData[3] << 16) | ((uint32_t)(uint8_t)baData[4] << 24);
-	bool bIsLzma1 = (nDictSize > 0) && (nDictSize <= 0x10000000);
-
-	LZMAByteVector out;
-	memset(&out, 0, sizeof(out));
-
+	const Byte* src = reinterpret_cast<const Byte*>(baData.data());
+	const size_t srcLen = baData.size();
 	const size_t nMaxOutput = (size_t)256 * 1024 * 1024;
-	int status = -1;
 
-	if (bIsLzma1) {
-		std::vector<uint8_t> baInput;
-		baInput.reserve(13 + baData.size() - 5);
-		baInput.insert(baInput.end(), baData.begin(), baData.begin() + 5);
-		baInput.insert(baInput.end(), 8, 0xFF);
-		baInput.insert(baInput.end(), baData.begin() + 5, baData.end());
+	uint32_t dict = src[1] | ((uint32_t)src[2] << 8) | ((uint32_t)src[3] << 16) | ((uint32_t)src[4] << 24);
+	const bool isLzma1 = (dict > 0) && (dict <= 0x10000000);
 
-		status = lzma_decompress(baInput.data(), baInput.size(), &out, nMaxOutput);
+	// ---- Known size: one-shot ----
+	if (expectedSize != 0)
+	{
+		if (expectedSize > nMaxOutput)
+			return {};
+
+		std::vector<char> out(expectedSize);
+		SizeT outLen = expectedSize;
+		ELzmaStatus st;
+		SRes r;
+
+		if (isLzma1)
+		{
+			SizeT inLen = srcLen - LZMA_PROPS_SIZE;
+			r = LzmaDecode((Byte*)out.data(), &outLen, src + LZMA_PROPS_SIZE, &inLen,
+				src, LZMA_PROPS_SIZE, LZMA_FINISH_ANY, &st, &g_Alloc);
+		}
+		else
+		{
+			SizeT inLen = srcLen - 1;
+			r = Lzma2Decode((Byte*)out.data(), &outLen, src + 1, &inLen, src[0],
+				LZMA_FINISH_ANY, &st, &g_Alloc);
+		}
+
+		if (r != SZ_OK || outLen != expectedSize)
+			return {};
+		return out;
 	}
-	else {
-		status = lzma2_decompress((const uint8_t*)baData.data(), baData.size(), &out, nMaxOutput);
+
+	const size_t kChunk = 1 << 20;
+	std::vector<char> out;
+	bool ok = false;
+
+	if (isLzma1)
+	{
+		CLzmaDec dec;
+		LzmaDec_Construct(&dec);
+		if (LzmaDec_Allocate(&dec, src, LZMA_PROPS_SIZE, &g_Alloc) != SZ_OK)
+			return {};
+		LzmaDec_Init(&dec);
+
+		size_t inPos = LZMA_PROPS_SIZE;
+		for (;;)
+		{
+			const size_t old = out.size();
+			out.resize(old + kChunk);
+
+			SizeT inLen = (SizeT)(srcLen - inPos);
+			SizeT outLen = (SizeT)kChunk;
+			ELzmaStatus st;
+			SRes r = LzmaDec_DecodeToBuf(&dec, (Byte*)out.data() + old, &outLen,
+				src + inPos, &inLen, LZMA_FINISH_ANY, &st);
+
+			out.resize(old + outLen);
+			inPos += inLen;
+
+			if (r != SZ_OK) break;
+			if (st == LZMA_STATUS_FINISHED_WITH_MARK) { ok = true; break; }
+			if (out.size() > nMaxOutput) break;
+			if (inLen == 0 && outLen == 0) break;                  // no progress
+			if (outLen < kChunk && inPos >= srcLen) { ok = true; break; }
+		}
+		LzmaDec_Free(&dec, &g_Alloc);
+	}
+	else
+	{
+		CLzma2Dec dec;
+		Lzma2Dec_Construct(&dec);
+		if (Lzma2Dec_Allocate(&dec, src[0], &g_Alloc) != SZ_OK)
+			return {};
+		Lzma2Dec_Init(&dec);
+
+		size_t inPos = 1;   // byte 0 is the dictionary property
+		for (;;)
+		{
+			const size_t old = out.size();
+			out.resize(old + kChunk);
+
+			SizeT inLen = (SizeT)(srcLen - inPos);
+			SizeT outLen = (SizeT)kChunk;
+			ELzmaStatus st;
+			SRes r = Lzma2Dec_DecodeToBuf(&dec, (Byte*)out.data() + old, &outLen,
+				src + inPos, &inLen, LZMA_FINISH_ANY, &st);
+
+			out.resize(old + outLen);
+			inPos += inLen;
+
+			if (r != SZ_OK) break;
+			if (st == LZMA_STATUS_FINISHED_WITH_MARK) { ok = true; break; }
+			if (out.size() > nMaxOutput) break;
+			if (inLen == 0 && outLen == 0) break;
+			if (outLen < kChunk && inPos >= srcLen) { ok = true; break; }
+		}
+		Lzma2Dec_Free(&dec, &g_Alloc);
 	}
 
-	std::vector<char> result;
-	if (status == 0 && out.data && out.length > 0) {
-		result.assign((const char*)out.data, (const char*)out.data + out.length);
-	}
-
-	free(out.data);
-	return result;
+	if (!ok || out.empty() || out.size() > nMaxOutput)
+		return {};
+	return out;
 }
 
 std::vector<char> InnoSetupInstallerHandler::ReadBlockStream(UInt64 offset, UInt64* consumed)
@@ -928,6 +1002,59 @@ std::vector<InnoSetupInstallerHandler::FileEntry> InnoSetupInstallerHandler::Par
 	return listResult;
 }
 
+static std::vector<char> InnoLzmaDecodeStream(bool isLzma1, const Byte* props,
+	const Byte* data, size_t dataLen, size_t maxOut)
+{
+	const size_t kChunk = 1 << 20;
+	std::vector<char> out;
+	bool ok = false;
+	size_t inPos = 0;
+
+	CLzmaDec d1;
+	CLzma2Dec d2;
+
+	if (isLzma1)
+	{
+		LzmaDec_Construct(&d1);
+		if (LzmaDec_Allocate(&d1, props, LZMA_PROPS_SIZE, &g_Alloc) != SZ_OK) return {};
+		LzmaDec_Init(&d1);
+	}
+	else
+	{
+		Lzma2Dec_Construct(&d2);
+		if (Lzma2Dec_Allocate(&d2, props[0], &g_Alloc) != SZ_OK) return {};
+		Lzma2Dec_Init(&d2);
+	}
+
+	for (;;)
+	{
+		const size_t old = out.size();
+		out.resize(old + kChunk);
+
+		SizeT inLen = (SizeT)(dataLen - inPos);
+		SizeT outLen = (SizeT)kChunk;
+		ELzmaStatus st;
+		SRes r = isLzma1
+			? LzmaDec_DecodeToBuf(&d1, (Byte*)out.data() + old, &outLen, data + inPos, &inLen, LZMA_FINISH_ANY, &st)
+			: Lzma2Dec_DecodeToBuf(&d2, (Byte*)out.data() + old, &outLen, data + inPos, &inLen, LZMA_FINISH_ANY, &st);
+
+		out.resize(old + outLen);
+		inPos += inLen;
+
+		if (r != SZ_OK) break;
+		if (st == LZMA_STATUS_FINISHED_WITH_MARK) { ok = true; break; }
+		if (out.size() > maxOut) break;
+		if (inLen == 0 && outLen == 0) { ok = (inPos >= dataLen); break; }
+		if (outLen < kChunk && inPos >= dataLen) { ok = true; break; }
+	}
+
+	if (isLzma1) LzmaDec_Free(&d1, &g_Alloc);
+	else         Lzma2Dec_Free(&d2, &g_Alloc);
+
+	if (!ok || out.empty() || out.size() > maxOut) return {};
+	return out;
+}
+
 std::vector<char> InnoSetupInstallerHandler::DecompressDataChunk(UInt64 nChunkOffset, int64_t nChunkCompressedSize)
 {
 	UInt64 nFileSize = GetSize();
@@ -970,34 +1097,14 @@ std::vector<char> InnoSetupInstallerHandler::DecompressDataChunk(UInt64 nChunkOf
 		return std::vector<char>();
 	}
 
-	LZMAByteVector out;
-	memset(&out, 0, sizeof(out));
-
 	const size_t nMaxOutput = (size_t)1024 * 1024 * 1024;
-	int status = -1;
 
-	if (bIsLzma1) {
-
-		std::vector<uint8_t> baInput;
-		baInput.reserve(13 + baCompressedSlice.size());
-		baInput.insert(baInput.end(), baHeader.begin(), baHeader.end());
-		baInput.insert(baInput.end(), 8, 0xFF);
-		baInput.insert(baInput.end(), baCompressedSlice.begin(), baCompressedSlice.end());
-
-		status = lzma_decompress(baInput.data(), baInput.size(), &out, nMaxOutput);
-	}
-	else {
-		status = lzma2_decompress((const uint8_t*)baCompressedSlice.data(),
-			baCompressedSlice.size(), &out, nMaxOutput);
-	}
-
-	std::vector<char> result;
-	if (status == 0 && out.data && out.length > 0) {
-		result.assign((const char*)out.data, (const char*)out.data + out.length);
-	}
-
-	free(out.data);
-	return result;
+	return InnoLzmaDecodeStream(
+		bIsLzma1,
+		reinterpret_cast<const Byte*>(baHeader.data()),
+		reinterpret_cast<const Byte*>(baCompressedSlice.data()),
+		baCompressedSlice.size(),
+		nMaxOutput);
 }
 
 bool InnoSetupInstallerHandler::ParseRealInnoSetup(UInt64 /*signatureOffset*/)
