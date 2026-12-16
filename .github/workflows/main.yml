@@ -23,6 +23,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          MANAGER_URL: https://github.com/DevX-Cipher/7zip-plugin-manager/releases/latest
         run: |
           $props = @('/p:Configuration=Release', '/p:Platform=x64', "/p:SolutionDir=$PWD\")
 
@@ -46,6 +47,15 @@ jobs:
             if ($line -match '^- (\S+) (\S+)$') { $built[$Matches[1]] = $Matches[2] }
           }
 
+          # writes the manager link and the built versions to the release notes
+          function Save-Notes {
+            $notes = @("**Plugin Manager** (download and update plugins): $env:MANAGER_URL", "")
+            $notes += $built.Keys | Sort-Object | ForEach-Object { "- $_ $($built[$_])" }
+            $notes | Set-Content "$env:RUNNER_TEMP\notes.md"
+            gh release edit all-dlls --notes-file "$env:RUNNER_TEMP\notes.md"
+            if ($LASTEXITCODE -ne 0) { throw "Could not save versions" }
+          }
+
           # plugins.txt format: Name|Version|Description
           foreach ($line in Get-Content plugins.txt) {
             if (-not $line.Trim()) { continue }
@@ -64,8 +74,8 @@ jobs:
 
             # remember what has been built
             $built[$name] = $version
-            $built.Keys | Sort-Object | ForEach-Object { "- $_ $($built[$_])" } | Set-Content "$env:RUNNER_TEMP\notes.md"
-            gh release edit all-dlls --notes-file "$env:RUNNER_TEMP\notes.md"
-            if ($LASTEXITCODE -ne 0) { throw "Could not save versions" }
+            Save-Notes
           }
+
+          Save-Notes
           exit 0
