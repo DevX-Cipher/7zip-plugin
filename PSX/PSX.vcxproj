@@ -199,6 +199,7 @@
     <ClInclude Include="src\psx_pup.h" />
     <ClInclude Include="src\ps4_pkg.h" />
 	<ClInclude Include="src\psvita_pkg.h" />
+	<ClInclude Include="src\ps3iso.h" />
     <ClInclude Include="src\PSX.h" />
     <ClInclude Include="src\registerArch.h" />
     <ClInclude Include="src\sfo.h" />
@@ -230,6 +231,7 @@
     <ClInclude Include="..\7zip-extension-src\include\RegisterCodec.h" />
     <ClInclude Include="..\7zip-extension-src\include\StreamUtils.h" />
     <ClInclude Include="..\7zip-extension-src\include\StringConvert.h" />
+	<ClInclude Include="..\7zip-extension-src\include\IPassword.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\7zip-extension-src\Archive.def" />

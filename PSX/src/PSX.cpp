@@ -110,6 +110,14 @@ namespace NArchive {
 			STDMETHOD(Open)(IInStream*, const UInt64*, IArchiveOpenCallback*) override { return S_FALSE; }
 		};
 
+		// PS3 ISO (write-only; reading .iso stays with 7-Zip's own ISO handler)
+		class CHandlerPS3ISO : public CHandler {
+		public:
+			CHandlerPS3ISO() : CHandler(PKG_FORMAT_PS3_ISO) {
+				logDebug(L"PS3 ISO Handler constructed");
+			}
+			STDMETHOD(Open)(IInStream*, const UInt64*, IArchiveOpenCallback*) override { return S_FALSE; }
+		};
 
 		// Implement IInArchive property methods
 		IMP_IInArchive_Props
@@ -834,7 +842,8 @@ namespace NArchive {
 
 			// If no format detected (new archive), default to PS3
 			if (targetFormat == PKG_FORMAT_UNKNOWN) {
-				targetFormat = (m_defaultFormat == PKG_FORMAT_PSVITA_VPK) ? PKG_FORMAT_PSVITA_VPK : PKG_FORMAT_PS3;
+				targetFormat = (m_defaultFormat == PKG_FORMAT_PSVITA_VPK || m_defaultFormat == PKG_FORMAT_PS3_ISO)
+					? m_defaultFormat : PKG_FORMAT_PS3;
 				logDebug(L"UpdateItems: No format detected, using default");
 			}
 
@@ -843,6 +852,12 @@ namespace NArchive {
 			if (targetFormat == PKG_FORMAT_PSVITA) {
 				logDebug(L"UpdateItems: PS Vita PKG writing not supported");
 				return E_NOTIMPL;
+			}
+
+			if (targetFormat == PKG_FORMAT_PS3_ISO) {
+				logDebug(L"UpdateItems: Creating PS3 ISO...");
+				PS3ISOWriter writer;
+				return writer.Write(outStream, numItems, callback);
 			}
 
 			if (targetFormat == PKG_FORMAT_PSVITA_VPK) {
@@ -1373,5 +1388,25 @@ namespace NArchive {
 		};
 		struct CRegisterArc_VPK { CRegisterArc_VPK() { RegisterArc(&g_ArcInfo_VPK); } };
 		static CRegisterArc_VPK g_RegisterArc_VPK;
+
+		// PS3 ISO (write-only)
+		static IInArchive* CreateArcIn_PS3ISO() { return new CHandlerPS3ISO(); }
+		static IOutArchive* CreateArcOut_PS3ISO() { return new CHandlerPS3ISO(); }
+		static const CArcInfo g_ArcInfo_PS3ISO = {
+				0,
+				0xE5,
+				0,
+				0,
+				0,
+				nullptr,
+				"PlayStation 3 ISO",
+				"iso",
+				nullptr,
+				CreateArcIn_PS3ISO,
+				CreateArcOut_PS3ISO,
+				nullptr
+		};
+		struct CRegisterArc_PS3ISO { CRegisterArc_PS3ISO() { RegisterArc(&g_ArcInfo_PS3ISO); } };
+		static CRegisterArc_PS3ISO g_RegisterArc_PS3ISO;
 	} // namespace NPKG
 } // namespace NArchive

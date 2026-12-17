@@ -20,6 +20,7 @@
 #include "psx_pup.h"
 #include "ps5_pkg.h"
 #include "psvita_pkg.h"
+#include "PS3ISO.h"
 #include "log.h"
 
 // ---------------------------------------------------------------------
@@ -36,7 +37,8 @@ enum PKG_FORMAT {
   PKG_FORMAT_PS5_PUP = 6,
   PKG_FORMAT_PSVITA_PUP = 7,
   PKG_FORMAT_PSVITA = 8,
-  PKG_FORMAT_PSVITA_VPK = 9
+  PKG_FORMAT_PSVITA_VPK = 9,
+  PKG_FORMAT_PS3_ISO = 10
 };
 
 // ---------------------------------------------------------------------
