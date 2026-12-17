@@ -3,7 +3,7 @@ Exfat|1.0.0|Open exFAT disk images
 InnoSetupX64|1.0.1|Open Inno Setup installers
 InstallShield|1.0.0|Open InstallShield packages
 PakX64|1.0.0|Open PAK archives
-PSX|1.0.0|Open PlayStation files
+PSX|1.0.1|Open PlayStation files
 PyInstaller|1.0.1|Open, edit and build Python executables
 RPAHandler|1.0.0|Open Ren'Py RPA archives
 Switch|1.0.2|Open, edit and build Nintendo Switch homebrew (NRO)
