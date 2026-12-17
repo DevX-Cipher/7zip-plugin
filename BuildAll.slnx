@@ -3,10 +3,11 @@
     <Platform Name="x64" />
     <Platform Name="x86" />
   </Configurations>
-  <Project Path="BatToExe/battoexehandler.vcxproj" />
+  <Project Path="BatToExe/battoexehandler.vcxproj" Id="847e377a-3df2-460a-a7a3-cf1eee880dce" />
   <Project Path="ClickTeam/ClickTeamHandler.vcxproj" Id="7204d022-f1d9-47ba-ab33-89eba22ec237" />
   <Project Path="Exfat/Exfat.vcxproj" Id="3a75ac2b-7cad-4be3-a637-e472feb99266" />
   <Project Path="InnoSetup/InnoSetup.vcxproj" Id="cb3ae6f2-723d-48cd-a660-4ced0c7cad2c" />
+  <Project Path="Install4j/Install4j.vcxproj" Id="0bb0e75c-1e1c-4bca-b599-271c44473a57" />
   <Project Path="InstallShield/InstallShield.vcxproj" Id="f5de740d-4e2a-44dd-a70c-3a69782e1da5" />
   <Project Path="MDS/mds.vcxproj" Id="1e8cbb55-9e18-4e84-9c2c-dd90aaca32c0" />
   <Project Path="PAK/Pak.vcxproj" Id="0f02b93d-980b-4eba-8209-56b2efb872d8" />

@@ -10,4 +10,5 @@ Switch|1.0.2|Open, edit and build Nintendo Switch homebrew (NRO)
 UPXX64|1.0.0|Open UPX-packed executables
 UnityX64|1.0.1|Open Unity assets and bundles
 mdsX64|1.0.0|Open mds files
-Bat2ExeX64|1.0.0|Open bat2exe files 
+Bat2ExeX64|1.0.0|Open bat2exe files
+Install4jX64|1.0.0|Open install4j installers
