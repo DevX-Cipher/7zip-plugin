@@ -13,6 +13,7 @@
 #include "IArchive.h"
 #include "MyCom.h"
 #include <chrono>
+#include "innoscript.h"
 
 namespace {
 	inline void DbgLog(const char* fmt, ...)
@@ -111,6 +112,7 @@ private:
 	std::vector<char> DecompressDataChunk(UInt64 chunkOffset, int64_t chunkCompressedSize);           // _decompressDataChunk
 
 	bool ParseSyntheticFileEntries(UInt64 signatureOffset);
+	void AddScriptItem(const std::vector<char>& block1, const std::vector<FileEntry>& files);
 };
 
 namespace {
@@ -921,7 +923,6 @@ std::vector<InnoSetupInstallerHandler::FileEntry> InnoSetupInstallerHandler::Par
 		bool bFoundPrev = false;
 		int32_t nMaxLookback = nBestNumStrings * 2004;
 
-		// no std::max, no max macro
 		int32_t nSearchFrom = (nPrevStringsEnd - nMaxLookback > 0)
 			? (nPrevStringsEnd - nMaxLookback)
 			: 0;
@@ -994,7 +995,8 @@ std::vector<InnoSetupInstallerHandler::FileEntry> InnoSetupInstallerHandler::Par
 		fileEntry.destName = listStrings.at(1);
 		fileEntry.locationEntry = nLocationEntry;
 
-		listResult.push_back(fileEntry);
+		if (listStrings.at(0).empty())
+			listResult.push_back(fileEntry);
 
 		nOff = nNumOff + nBestNumericSize;
 	}
@@ -1307,7 +1309,21 @@ bool InnoSetupInstallerHandler::ParseRealInnoSetup(UInt64 /*signatureOffset*/)
 
 	DbgLog("[InnoSetup] Calling ParseFileEntries (numDataEntries=%d, block1 size=%zu)...\n",
 		nNumDataEntries, baBlock1.size());
-	std::vector<FileEntry> listFileEntries = ParseFileEntries(baBlock1, nNumDataEntries);
+	InnoScript::Result script = InnoScript::Build(baBlock1, version);
+	script.ok = script.ok && script.numLocations == nNumDataEntries;
+
+	std::vector<FileEntry> listFileEntries;
+	if (script.ok) {
+		for (const auto& f : script.files) {
+			FileEntry e;
+			e.destName = f.dest;
+			e.locationEntry = f.location;
+			listFileEntries.push_back(e);
+		}
+	}
+	else {
+		listFileEntries = ParseFileEntries(baBlock1, nNumDataEntries);
+	}
 	DbgLog("[InnoSetup] ParseFileEntries done: %zu entries (%.2fs elapsed)\n",
 		listFileEntries.size(),
 		std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
@@ -1394,6 +1410,20 @@ bool InnoSetupInstallerHandler::ParseRealInnoSetup(UInt64 /*signatureOffset*/)
 		items.push_back(std::move(info));
 	}
 
+	if (!items.empty() && script.ok) {
+		script.extras.push_back({ "install_script.iss", script.script });
+		for (const auto& x : script.extras) {
+			FileInfo info;
+			info.path = x.first;
+			info.uncompressedSize = x.second.size();
+			info.decompressedData.assign(x.second.begin(), x.second.end());
+			items.push_back(std::move(info));
+		}
+	}
+	else if (!items.empty()) {
+		AddScriptItem(baBlock1, listFileEntries);
+	}
+
 	return !items.empty();
 }
 
@@ -1466,6 +1496,50 @@ bool InnoSetupInstallerHandler::ParseSyntheticFileEntries(UInt64 signatureOffset
 	}
 
 	return !items.empty();
+}
+
+void InnoSetupInstallerHandler::AddScriptItem(const std::vector<char>& block1, const std::vector<FileEntry>& files)
+{
+	static const char* const kNames[] = {
+		"AppName", "AppVerName", "AppId", "AppCopyright", "AppPublisher",
+		"AppPublisherURL", "AppSupportPhone", "AppSupportURL", "AppUpdatesURL",
+		"AppVersion", "DefaultDirName", "DefaultGroupName",
+		"UninstallFilesDir", "UninstallDisplayName", "UninstallDisplayIcon", "AppMutex"
+	};
+
+	std::string s = "\xEF\xBB\xBF";  // UTF-8 BOM
+	s += "; Reconstructed from the compiled installer, not the original script\r\n";
+	s += "; Inno Setup version: " + version + "\r\n\r\n[Setup]\r\n";
+
+	int32_t off = 0;
+	for (const char* name : kNames)
+	{
+		int32_t next = off;
+		const std::string value = ReadWideString(block1, off, &next);
+		if (next == off)
+			break;
+		off = next;
+		if (value.empty() || value.find_first_of("\r\n") != std::string::npos)
+			continue;
+		s += name;
+		s += "=" + value + "\r\n";
+	}
+
+	s += "\r\n[Files]\r\n";
+	for (const FileEntry& f : files)
+	{
+		if (f.destName.empty() || f.locationEntry < 0)
+			continue;
+		const size_t slash = f.destName.find_last_of('\\');
+		const std::string dir = (slash == std::string::npos) ? "{app}" : f.destName.substr(0, slash);
+		s += "Source: \"" + f.destName + "\"; DestDir: \"" + dir + "\"\r\n";
+	}
+
+	FileInfo info;
+	info.path = "install_script.iss";
+	info.uncompressedSize = s.size();
+	info.decompressedData.assign(s.begin(), s.end());
+	items.push_back(std::move(info));
 }
 
 const std::vector<uint8_t>* InnoSetupInstallerHandler::GetFileData(size_t index)

@@ -228,6 +228,7 @@
     <ClInclude Include="..\7zip-extension-src\include\StreamUtils.h" />
     <ClInclude Include="..\7zip-extension-src\include\StringConvert.h" />
     <ClInclude Include="src\innosetuphandler.h" />
+	<ClInclude Include="src\innoscript.h" />
     <ClInclude Include="src\xbinary.h" />
   </ItemGroup>
   <ItemGroup>

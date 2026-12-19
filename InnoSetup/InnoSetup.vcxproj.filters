@@ -170,6 +170,9 @@
     <ClInclude Include="..\7zip-extension-src\include\robin_hood.h">
       <Filter>Header Files\7zip-extension-src</Filter>
     </ClInclude>
+	<ClInclude Include="src\innoscript.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="src\xbinary.h">
       <Filter>Header Files</Filter>
     </ClInclude>
