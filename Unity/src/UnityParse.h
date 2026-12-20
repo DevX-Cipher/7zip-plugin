@@ -10,6 +10,8 @@
 #include "Alloc.h"     
 #include "UnityTexture.h"
 #include "UnityMesh.h"
+#include "UnityGameObject.h"
+#include "UnityInfo.h"
 #include "LzmaDec.h"
 
 namespace NUnity {
@@ -124,8 +126,13 @@ namespace NUnity {
     CTexture tex;
     bool isMesh = false;
     CMesh mesh;
-    std::string source;        
+    std::string source;
     uint64_t srcOffset = 0, srcSize = 0;
+    int classId = 0;          
+    int64_t pathId = 0;
+    std::string type;          
+    std::string text;         
+    bool isText = false;
   };
 
   struct CBlock
@@ -495,10 +502,15 @@ namespace NUnity {
         e.path.insert(e.path.size() - 4, ".fmt" + std::to_string(e.tex.format));
         e.tex = CTexture();
       }
+      e.classId = classId;
+      e.pathId = pathId;
+      e.type = cls;
       ParseExtras(read, e, classId, h.big, major);
       entries.push_back(e);
     }
     LinkMeshFilters(read, entries, h.big);
+    DescribeGameObjects(read, entries, h.big);
+    DescribeAssets(read, entries, h.big, major);
     return true;
   }
 }

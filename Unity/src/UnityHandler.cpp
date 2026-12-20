@@ -105,6 +105,8 @@ namespace NUnity {
 
     HRESULT Extract(const CEntry& e, ISequentialOutStream* out)
     {
+      if (e.isText)
+        return out ? WriteStream(out, e.text.data(), e.text.size()) : S_OK;
       if (e.isTexture)
         return ExtractTexture(e, out);
       if (e.isMesh)

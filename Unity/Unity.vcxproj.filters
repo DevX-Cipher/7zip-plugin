@@ -173,13 +173,19 @@
     <ClInclude Include="src\UnityParse.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="src\UnityGameObject.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="src\UnityTexture.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-	<ClInclude Include="src\UnityMesh.h">
+    <ClInclude Include="src\UnityMesh.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\log.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\UnityInfo.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

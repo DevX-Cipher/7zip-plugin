@@ -194,9 +194,11 @@
     <ClCompile Include="..\7zip-extension-src\src\StringConvert.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="src\UnityInfo.h" />
     <ClInclude Include="src\UnityParse.h" />
     <ClInclude Include="src\UnityTexture.h" />
-	<ClInclude Include="src\UnityMesh.h" />
+    <ClInclude Include="src\UnityMesh.h" />
+    <ClInclude Include="src\UnityGameObject.h" />
     <ClInclude Include="src\log.h" />
     <ClInclude Include="..\7zip-extension-src\include\7zTypes.h" />
     <ClInclude Include="..\7zip-extension-src\include\Alloc.h" />

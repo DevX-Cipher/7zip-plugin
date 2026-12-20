@@ -8,7 +8,6 @@
 #include <string>
 #include <vector>
 
-// Mesh -> .obj, AudioClip -> .fsb, Font -> .ttf/.otf (Unity 2019 and newer)
 
 namespace NUnity {
 
