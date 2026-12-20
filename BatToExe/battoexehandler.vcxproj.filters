@@ -62,6 +62,9 @@
     <ClCompile Include="src\BatExeHandler.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="..\7zip-extension-src\src\LzmaDec.c">
+      <Filter>Source Files\7zip-extension-src</Filter>
+    </ClCompile>
   </ItemGroup>
   <!-- 7zip-extension-src headers -->
   <ItemGroup>
@@ -147,6 +150,9 @@
       <Filter>Header Files\7zip-extension-src</Filter>
     </ClInclude>
     <ClInclude Include="..\7zip-extension-src\include\7zTypes.h">
+      <Filter>Header Files\7zip-extension-src</Filter>
+    </ClInclude>
+    <ClInclude Include="..\7zip-extension-src\include\LzmaDec.h">
       <Filter>Header Files\7zip-extension-src</Filter>
     </ClInclude>
   </ItemGroup>
