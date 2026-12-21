@@ -3,6 +3,7 @@
     <Platform Name="x64" />
     <Platform Name="x86" />
   </Configurations>
+  <Project Path="Asr/AsuraHandler.vcxproj" Id="2d2b0f9f-d916-462a-91fe-6f3b77fdc7ef" />
   <Project Path="BatToExe/battoexehandler.vcxproj" Id="847e377a-3df2-460a-a7a3-cf1eee880dce" />
   <Project Path="ClickTeam/ClickTeamHandler.vcxproj" Id="7204d022-f1d9-47ba-ab33-89eba22ec237" />
   <Project Path="Exfat/Exfat.vcxproj" Id="3a75ac2b-7cad-4be3-a637-e472feb99266" />
@@ -10,7 +11,6 @@
   <Project Path="Install4j/Install4j.vcxproj" Id="0bb0e75c-1e1c-4bca-b599-271c44473a57" />
   <Project Path="InstallShield/InstallShield.vcxproj" Id="f5de740d-4e2a-44dd-a70c-3a69782e1da5" />
   <Project Path="MDS/mds.vcxproj" Id="1e8cbb55-9e18-4e84-9c2c-dd90aaca32c0" />
-  <Project Path="Msi/msihandler.vcxproj" Id="d63af0bc-a55c-4bcb-b11d-a467fc0d76e8" />
   <Project Path="PAK/Pak.vcxproj" Id="0f02b93d-980b-4eba-8209-56b2efb872d8" />
   <Project Path="PSX/PSX.vcxproj" Id="7bd37514-8172-4ea3-b280-58f97aed3237" />
   <Project Path="PyInstaller/PyInstaller.vcxproj" Id="c8b5ab86-d476-4b2e-9916-66eaafa5a216" />
@@ -18,5 +18,5 @@
   <Project Path="Switch/Switch.vcxproj" Id="65ef5eea-8156-4753-a6bb-2b974f4f87b5" />
   <Project Path="Unity/Unity.vcxproj" Id="b689ff0f-6be5-4770-84d8-021af62aef1b" />
   <Project Path="UPXHandler/UPX.vcxproj" Id="7204d022-f1d9-47ba-ab33-89eba22ec217" />
-  <Project Path="Xnb/XnbHandler.vcxproj" />
+  <Project Path="Xnb/XnbHandler.vcxproj" Id="3de41252-8736-44e5-bfea-70969bac77cf" />
 </Solution>
