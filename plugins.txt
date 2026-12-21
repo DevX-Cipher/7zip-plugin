@@ -12,4 +12,4 @@ UnityX64|1.0.2|Open Unity assets and bundles
 mdsX64|1.0.0|Open mds files
 Bat2ExeX64|1.0.1|Open bat2exe files
 Install4jX64|1.0.0|Open install4j installers
-XnbX64|1.0.0|Open XNA/MonoGame XNB files
+XnbHandlerX64|1.0.0|Open XNA/MonoGame XNB files
