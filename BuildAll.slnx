@@ -5,6 +5,7 @@
   </Configurations>
   <Project Path="Asr/AsuraHandler.vcxproj" Id="2d2b0f9f-d916-462a-91fe-6f3b77fdc7ef" />
   <Project Path="BatToExe/battoexehandler.vcxproj" Id="847e377a-3df2-460a-a7a3-cf1eee880dce" />
+  <Project Path="BitRock/BitRockInstaller.vcxproj" Id="fad7eaae-f378-4e9f-b6a7-227ddeefb9b1" />
   <Project Path="ClickTeam/ClickTeamHandler.vcxproj" Id="7204d022-f1d9-47ba-ab33-89eba22ec237" />
   <Project Path="Exfat/Exfat.vcxproj" Id="3a75ac2b-7cad-4be3-a637-e472feb99266" />
   <Project Path="InnoSetup/InnoSetup.vcxproj" Id="cb3ae6f2-723d-48cd-a660-4ced0c7cad2c" />
