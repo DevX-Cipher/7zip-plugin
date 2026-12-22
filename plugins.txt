@@ -14,4 +14,4 @@ Bat2ExeX64|1.0.1|Open bat2exe files
 Install4jX64|1.0.0|Open install4j installers
 XnbHandlerX64|1.0.0|Open XNA/MonoGame XNB files
 AsuraHandlerX64|1.0.0|Open asr files for games 
-BitRockInstallerX64.dll|1.0.0|Open BitRock Installer
+BitRockInstallerX64|1.0.0|Open BitRock Installer
