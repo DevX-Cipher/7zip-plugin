@@ -232,20 +232,14 @@ STDMETHODIMP CHandler::Extract(const UInt32* indices, UInt32 numItems, Int32 tes
 
 		Int32 opRes = NArchive::NExtract::NOperationResult::kOK;
 
+		RINOK(handler.ExtractFileData(mainStream, item));
+
 		// Write decompressed data
 		if (!item.decompressedData.empty())
 		{
 			if (!testMode && realOutStream)
 			{
-				UInt32 processedSize = 0;
-				HRESULT writeResult = realOutStream->Write(
-					item.decompressedData.data(),
-					static_cast<UInt32>(item.decompressedData.size()),
-					&processedSize
-				);
-
-				if (FAILED(writeResult) || processedSize != item.decompressedData.size())
-					opRes = NArchive::NExtract::NOperationResult::kDataError;
+				RINOK(WriteAll(realOutStream, item.decompressedData.data(), item.decompressedData.size()));
 			}
 		}
 		else
@@ -255,6 +249,7 @@ STDMETHODIMP CHandler::Extract(const UInt32* indices, UInt32 numItems, Int32 tes
 				opRes = NArchive::NExtract::NOperationResult::kDataError;
 		}
 
+		std::vector<uint8_t>().swap(item.decompressedData); 
 		realOutStream.Release();
 		RINOK(extractCallback->SetOperationResult(opRes));
 	}
@@ -270,7 +265,8 @@ STDMETHODIMP CHandler::GetStream(UInt32 index, ISequentialInStream** stream) MY_
 	if (index >= items.size())
 		return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
 
-	const auto& item = items[index];
+	auto& item = items[index];
+	RINOK(handler.ExtractFileData(mainStream, item));
 
 	if (item.decompressedData.empty())
 	{

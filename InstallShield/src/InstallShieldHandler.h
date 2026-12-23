@@ -11,6 +11,7 @@
 #include <fstream>
 #include <ctime>
 #include <chrono>
+#include "Inflate.h"
 
 // Forward declarations
 #ifdef _DEBUG
@@ -87,6 +88,7 @@ public:
 	CMyComPtr<IArchiveOpenVolumeCallback> volCallback;
 
 	HRESULT Open(IInStream* stream, const UInt64* fileSize, IArchiveOpenCallback* callback);
+	HRESULT ExtractFileData(IInStream* stream, FileInfo& fileInfo);
 
 private:
 	uint32_t dataOffset;
@@ -94,13 +96,11 @@ private:
 	bool isStreamFormat;
 	std::vector<uint8_t> currentKey;
 
-	// Helper methods
 	HRESULT FindDataOffset(IInStream* stream);
 	HRESULT ReadHeader(IInStream* stream);
 	HRESULT ParseFileList(IInStream* stream);
 	HRESULT ReadFileAttributes(IInStream* stream, FileInfo& fileInfo);
 	HRESULT ReadFileAttributesStream(IInStream* stream, FileInfo& fileInfo);
-	HRESULT ExtractFileData(IInStream* stream, FileInfo& fileInfo);
 
 	std::vector<uint8_t> GenerateKey(const std::string& seed);
 	void DecodeData(uint8_t* data, uint32_t dataLen, uint32_t offset,
@@ -110,7 +110,34 @@ private:
 	uint8_t DecodeByte(uint8_t byte, uint8_t key);
 };
 
-// Utility functions
+static HRESULT ReadAll(ISequentialInStream* stream, void* data, size_t size) {
+	Byte* p = static_cast<Byte*>(data);
+	while (size != 0) {
+		const UInt32 chunk = size < (1u << 22) ? static_cast<UInt32>(size) : (1u << 22);
+		UInt32 done = 0;
+		const HRESULT hr = stream->Read(p, chunk, &done);
+		if (FAILED(hr)) return hr;
+		if (done == 0) return S_FALSE; 
+		p += done;
+		size -= done;
+	}
+	return S_OK;
+}
+
+static HRESULT WriteAll(ISequentialOutStream* stream, const void* data, size_t size) {
+	const Byte* p = static_cast<const Byte*>(data);
+	while (size != 0) {
+		const UInt32 chunk = size < (1u << 22) ? static_cast<UInt32>(size) : (1u << 22);
+		UInt32 done = 0;
+		const HRESULT hr = stream->Write(p, chunk, &done);
+		if (FAILED(hr)) return hr;
+		if (done == 0) return E_FAIL;
+		p += done;
+		size -= done;
+	}
+	return S_OK;
+}
+
 static HRESULT readUint32(IInStream* stream, uint32_t* value) {
 	UInt32 bytesRead = 0;
 	return stream->Read(reinterpret_cast<BYTE*>(value), sizeof(uint32_t), &bytesRead);
@@ -172,7 +199,6 @@ static void logDebug(const std::string& message) {
 }
 
 static void logDebug(const std::wstring& message) {
-	// Simple UTF-8 conversion
 	int size_needed = WideCharToMultiByte(CP_UTF8, 0, message.c_str(), (int)message.size(), nullptr, 0, nullptr, nullptr);
 	std::string utf8(size_needed, 0); // allocate writable buffer
 	WideCharToMultiByte(CP_UTF8, 0, message.c_str(), (int)message.size(), &utf8[0], size_needed, nullptr, nullptr);
@@ -182,8 +208,6 @@ static void logDebug(const std::wstring& message) {
 
 #endif
 
-
-// InstallShieldHandler implementation
 std::vector<uint8_t> InstallShieldHandler::GenerateKey(const std::string& seed) {
 	std::vector<uint8_t> key(seed.size());
 	for (size_t i = 0; i < seed.size(); i++) {
@@ -199,8 +223,13 @@ uint8_t InstallShieldHandler::DecodeByte(uint8_t byte, uint8_t key) {
 void InstallShieldHandler::DecodeData(uint8_t* data, uint32_t dataLen,
 	uint32_t offset, const std::vector<uint8_t>& key) {
 	if (key.empty()) return;
+	const uint8_t* k = key.data();
+	const size_t keyLen = key.size();
+	size_t j = offset % keyLen;
 	for (uint32_t i = 0; i < dataLen; i++) {
-		data[i] = DecodeByte(data[i], key[(i + offset) % key.size()]);
+		const uint8_t b = data[i];
+		data[i] = static_cast<uint8_t>(~(k[j] ^ ((b << 4) | (b >> 4))));
+		if (++j == keyLen) j = 0;
 	}
 }
 
@@ -386,37 +415,31 @@ HRESULT InstallShieldHandler::ExtractFileData(IInStream* stream, FileInfo& fileI
 	std::vector<uint8_t> compressedData(fileInfo.compressedSize);
 	RINOK(stream->Seek(fileInfo.offset, STREAM_SEEK_SET, nullptr));
 
-	UInt32 bytesRead = 0;
-	RINOK(stream->Read(compressedData.data(), fileInfo.compressedSize, &bytesRead));
+	RINOK(ReadAll(stream, compressedData.data(), compressedData.size()));
 
-	if (bytesRead != fileInfo.compressedSize) {
-		logDebug("Failed to read complete file data for: " + fileInfo.path);
-		return S_FALSE;
+	const bool hasType2 = (fileInfo.encodedFlags & 2) != 0;
+	const bool hasType4 = (fileInfo.encodedFlags & 4) != 0;
+
+	if (hasType4) {
+		currentKey = GenerateKey(fileInfo.path);
+		DecodeDataStream(compressedData.data(), static_cast<uint32_t>(compressedData.size()), 0, currentKey);
+	}
+	else if (hasType2 && !isStreamFormat) {
+		currentKey = GenerateKey(fileInfo.path);
+		DecodeData(compressedData.data(), static_cast<uint32_t>(compressedData.size()), 0, currentKey);
 	}
 
-	// Check if file needs decoding
-	bool hasType2Or4 = fileInfo.encodedFlags & 6;
-	bool hasType4 = fileInfo.encodedFlags & 4;
-
-	if (hasType4 && hasType2Or4) {
-		// Generate decryption key
-		std::string seed = isStreamFormat ? fileInfo.path : fileInfo.path;
-		currentKey = GenerateKey(seed);
-
-		// Decode in 1024-byte blocks
-		if (isStreamFormat) {
-			DecodeDataStream(compressedData.data(), compressedData.size(), 0, currentKey);
+	if (fileInfo.isUnicodeLauncher) {
+		std::vector<uint8_t> inflated;
+		if (!ZlibInflate(compressedData.data(), compressedData.size(), inflated)) {
+			logDebug("Inflate failed: " + fileInfo.path);
+			return S_FALSE;
 		}
-		else {
-			DecodeData(compressedData.data(), compressedData.size(), 0, currentKey);
-		}
-
-		logDebug("Decoded file: " + fileInfo.path);
+		compressedData.swap(inflated);
 	}
 
-	// Store decompressed data
-	fileInfo.decompressedData = compressedData;
-	fileInfo.uncompressedSize = compressedData.size();
+	fileInfo.uncompressedSize = static_cast<uint32_t>(compressedData.size());
+	fileInfo.decompressedData = std::move(compressedData); // no extra copy
 
 	return S_OK;
 }
@@ -455,14 +478,6 @@ HRESULT InstallShieldHandler::Open(IInStream* stream, const UInt64* fileSize,
 
 	// Parse file list
 	RINOK(ParseFileList(stream));
-
-	// Extract all files
-	for (auto& item : items) {
-		HRESULT hr = ExtractFileData(stream, item);
-		if (FAILED(hr)) {
-			logDebug("Failed to extract: " + item.path);
-		}
-	}
 
 	logDebug("Archive parsed successfully. Total items: " + std::to_string(items.size()));
 	return S_OK;

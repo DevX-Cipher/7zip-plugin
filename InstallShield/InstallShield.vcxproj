@@ -183,6 +183,7 @@
   <ItemGroup>
     <ClInclude Include="..\7zip-extension-src\include\7zTypes.h" />
     <ClInclude Include="..\7zip-extension-src\include\Alloc.h" />
+    <ClInclude Include="src\Inflate.h" />
     <ClInclude Include="src\InstallShieldHandler.h" />
     <ClInclude Include="..\7zip-extension-src\include\CopyCoder.h" />
     <ClInclude Include="..\7zip-extension-src\include\CpuArch.h" />
