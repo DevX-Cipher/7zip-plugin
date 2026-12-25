@@ -506,7 +506,6 @@ HRESULT ClickTeamInstallerHandler::unpackStream(IInStream* stream, long dataStre
 				decompressedData.assign(streams[0].data.begin(), streams[0].data.end());
 			}
 			else if (streams.size() >= 2) {
-				// Heuristic: If first stream is small (<5% of second stream), use only second stream
 				if (streams[0].decompressedSize < streams[1].decompressedSize / 20) {
 					decompressedData.assign(streams[1].data.begin(), streams[1].data.end());
 				}
@@ -560,9 +559,35 @@ HRESULT ClickTeamInstallerHandler::unpackStream(IInStream* stream, long dataStre
 		return E_FAIL;
 	}
 
-	filterInvalidChars(decompressedData);
 	logDebug("[DECOMPRESSION] Decompressed data stored successfully.");
 	return S_OK;
+}
+
+static size_t detectSkipBeforeIndex(const std::vector<char>& data) {
+	if (data.size() < 4) return 0;
+	uint16_t count = *reinterpret_cast<const uint16_t*>(&data[0]);
+
+	for (size_t skip : { 18, 20 }) {  
+		size_t pos = 4;
+		bool ok = true;
+
+		for (uint16_t i = 0; i < count && ok; i++) {
+			if (pos + 4 > data.size()) { ok = false; break; }
+			uint16_t size = *reinterpret_cast<const uint16_t*>(&data[pos]);
+			uint16_t type = *reinterpret_cast<const uint16_t*>(&data[pos + 2]);
+			if (size < 4 || pos + size > data.size()) { ok = false; break; }
+
+			if (type == 0) {
+				size_t p = pos + 50 + skip, end = pos + size;
+				if (p >= end || data[p] == '\0') ok = false;
+				for (; ok && p < end && data[p] != '\0'; p++)
+					if (static_cast<unsigned char>(data[p]) < 0x20) ok = false;
+			}
+			pos += size;
+		}
+		if (ok) return skip;
+	}
+	return 0;
 }
 
 HRESULT ClickTeamInstallerHandler::ParseArchive(IInStream* stream, const std::vector<char>& decompressedData) {
@@ -582,6 +607,9 @@ HRESULT ClickTeamInstallerHandler::ParseArchive(IInStream* stream, const std::ve
 	pos += 2; // Skip unknown bytes
 
 	logDebug(L"FILE_LIST contains " + std::to_wstring(fileCount) + L" files");
+
+	const size_t skipBeforeIndex = detectSkipBeforeIndex(decompressedData);
+	if (skipBeforeIndex == 0) return E_FAIL;
 
 	for (uint16_t i = 0; i < fileCount; i++) {
 		FileInfo fileInfo;
@@ -619,7 +647,7 @@ HRESULT ClickTeamInstallerHandler::ParseArchive(IInStream* stream, const std::ve
 		fileInfo.compressedSize = compressedSize;
 		fileInfo.uncompressedSize = uncompressedSize;
 
-		pos += 18; // Skip unknown
+		pos += skipBeforeIndex;
 
 		if (pos + 4 > decompressedData.size()) break;
 		uint32_t index = *reinterpret_cast<const uint32_t*>(&decompressedData[pos]); pos += 4;
@@ -669,12 +697,7 @@ HRESULT ClickTeamInstallerHandler::Open(IInStream* stream, const UInt64* fileSiz
 	RINOK(stream->Seek(0, STREAM_SEEK_END, &streamLength));
 	RINOK(stream->Seek(0, STREAM_SEEK_SET, nullptr));
 
-	uint16_t fileNumber = 0;
-	int installerVersion = GetInstallerVersion(stream, fileNumber, streamLength);
-	if (installerVersion == -1) {
-		logDebug("Error: Failed to detect installer version!");
-		return E_FAIL;
-	}
+	int installerVersion = 0; // unused, layout is detected in ParseArchive
 
 	UInt64 position = DATA_SECTION_SIGNATURE_STR.size();
 	RINOK(stream->Seek(position, STREAM_SEEK_SET, nullptr));
@@ -700,7 +723,7 @@ HRESULT ClickTeamInstallerHandler::Open(IInStream* stream, const UInt64* fileSiz
 		RINOK(stream->Seek(position, STREAM_SEEK_SET, nullptr));
 		BLOCK_TYPE blockType = static_cast<BLOCK_TYPE>(blockId);
 
-		if (blockType == FILE_LIST) {
+		if (blockType == FILE_LIST && items.empty()) {
 			UInt64 totalSize = streamLength;
 			RINOK(callback->SetTotal(nullptr, &totalSize));
 
@@ -740,58 +763,42 @@ HRESULT ClickTeamInstallerHandler::ExtractFilesFromBlock(IInStream* stream, UInt
 		logDebug("  Compressed: " + std::to_string(item.compressedSize));
 		logDebug("  Uncompressed: " + std::to_string(item.uncompressedSize));
 
-		// Seek to file data (skip 4-byte header, read compression method)
 		RINOK(stream->Seek(absoluteOffset + 4, STREAM_SEEK_SET, nullptr));
 
 		uint8_t compressionMethod;
 		RINOK(stream->Read(&compressionMethod, 1, nullptr));
 
-		// Currently only DEFLATE is supported
-		if (compressionMethod != DEFLATE) {
-			logDebug("  Unsupported compression method: " + std::to_string(compressionMethod));
-			continue;
-		}
-
-		// Read compressed data (after 4-byte header + 1-byte compression method)
-		uint32_t compressedDataSize = item.compressedSize - 5;
-		std::vector<uint8_t> compressedData(compressedDataSize);
-
+		if (item.compressedSize < 5) continue;
+		std::vector<uint8_t> compressedData(item.compressedSize - 5);
 		UInt32 bytesRead = 0;
-		HRESULT hr = stream->Read(compressedData.data(), compressedDataSize, &bytesRead);
-		if (FAILED(hr) || bytesRead != compressedDataSize) {
+		HRESULT hr = stream->Read(compressedData.data(), static_cast<UInt32>(compressedData.size()), &bytesRead);
+		if (FAILED(hr) || bytesRead != compressedData.size()) {
 			logDebug("  Failed to read compressed data");
 			continue;
 		}
 
-		// Verify zlib header
-		if (compressedData.size() < 2 || compressedData[0] != 0x78) {
-			logDebug("  Missing zlib header");
-			continue;
+		logDebug("  Method: " + std::to_string(compressionMethod) + ", starting decompression");
+
+		if (compressionMethod == NONE) {
+			item.decompressedData.assign(compressedData.begin(), compressedData.end());
 		}
-
-		// Decompress
-		ByteVector* output = bytevector_create(item.uncompressedSize * 2);
-		if (!output) {
-			logDebug("  Failed to allocate buffer");
-			continue;
-		}
-
-		size_t bytes_consumed = 0;
-		int result = zlib_decompress_no_checksum(compressedData.data(), compressedData.size(),
-			output, &bytes_consumed);
-
-		if (output->length > 0) {
+		else if (compressionMethod == DEFLATE) {
+			ByteVector* output = bytevector_create(item.uncompressedSize * 2);
+			if (!output) continue;
+			size_t consumed = 0;
+			zlib_decompress_no_checksum(compressedData.data(), compressedData.size(), output, &consumed);
 			item.decompressedData.assign(output->data, output->data + output->length);
-			item.uncompressedSize = output->length;
-
-			logDebug("  SUCCESS: Decompressed " + std::to_string(output->length) + " bytes" +
-				(result < 0 ? " (with warnings)" : ""));
+			bytevector_free(output);
+		}
+		else if (compressionMethod == BZ2) {
+			BZ2ByteVector output = { 0 };
+			if (bzip2_decompress(compressedData.data(), compressedData.size(), &output) >= 0)
+				item.decompressedData.assign(output.data, output.data + output.length);
+			if (output.data) free(output.data);
 		}
 		else {
-			logDebug("  FAILED: Decompression produced no output");
+			logDebug("  Unsupported compression method: " + std::to_string(compressionMethod));
 		}
-
-		bytevector_free(output);
 	}
 
 	return S_OK;

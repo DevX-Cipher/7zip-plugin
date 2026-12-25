@@ -253,10 +253,8 @@ STDMETHODIMP CHandler::GetStream(UInt32 index, ISequentialInStream** stream)
 		return S_OK;
 	}
 
-	// we can use CLimitedCachedInStream with everything cached
 	CMyComPtr<CLimitedCachedInStream> limitedStream = new CLimitedCachedInStream;
 
-	// Set the main stream (even though we won't read from it since everything is cached)
 	limitedStream->SetStream(mainStream, 0);
 
 	auto& preload = limitedStream->Buffer;

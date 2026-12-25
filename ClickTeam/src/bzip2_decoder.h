@@ -10,7 +10,7 @@
 #define BZ2_MAX_SELECTORS 18002
 #define BZ2_MAX_GROUPS 6
 #define BZ2_MAX_ALPHA_SIZE 258
-#define BZ2_MAX_CODE_LEN 23
+#define BZ2_MAX_CODE_LEN 20
 
 typedef struct {
   uint8_t* data;
@@ -36,380 +36,227 @@ typedef struct {
   size_t byte_pos;
   uint32_t bit_buffer;
   int bits_in_buffer;
+  bool failed;   
 } BZ2BitStream;
 
-static void bz2_bitstream_init(BZ2BitStream* bs, const uint8_t* data, size_t size) {
-  bs->data = data;
-  bs->size = size;
-  bs->byte_pos = 0;
-  bs->bit_buffer = 0;
-  bs->bits_in_buffer = 0;
+static uint32_t bz2_read_bit(BZ2BitStream* bs) {
+  if (bs->bits_in_buffer == 0) {
+    if (bs->byte_pos >= bs->size) { bs->failed = true; return 0; }
+    bs->bit_buffer = bs->data[bs->byte_pos++];
+    bs->bits_in_buffer = 8;
+  }
+  bs->bits_in_buffer--;
+  return (bs->bit_buffer >> bs->bits_in_buffer) & 1u;
 }
 
-static int bz2_read_bits(BZ2BitStream* bs, int n) {
-  while (bs->bits_in_buffer < n) {
-    if (bs->byte_pos >= bs->size) return -1;
-    bs->bit_buffer = (bs->bit_buffer << 8) | bs->data[bs->byte_pos++];
-    bs->bits_in_buffer += 8;
-  }
-  int result = (bs->bit_buffer >> (bs->bits_in_buffer - n)) & ((1 << n) - 1);
-  bs->bits_in_buffer -= n;
-  return result;
+static uint32_t bz2_read_bits(BZ2BitStream* bs, int n) {
+  uint32_t v = 0;
+  while (n-- > 0) v = (v << 1) | bz2_read_bit(bs);
+  return v;
 }
 
-static int bz2_read_bit(BZ2BitStream* bs) {
-  return bz2_read_bits(bs, 1);
-}
+typedef struct {
+  int count[BZ2_MAX_CODE_LEN + 1];  /* number of codes of each length */
+  int perm[BZ2_MAX_ALPHA_SIZE];     /* symbols in canonical code order */
+} BZ2Huffman;
 
-// Count trailing zeros (portable version - replaces __builtin_ctz)
-static int bz2_count_trailing_zeros(int value) {
-  if (value == 0) return 32;
-  int count = 0;
-  while ((value & 1) == 0) {
-    value >>= 1;
-    count++;
-  }
-  return count;
-}
+typedef struct {
+  uint8_t selector[BZ2_MAX_SELECTORS];
+  uint8_t len[BZ2_MAX_ALPHA_SIZE];
+  BZ2Huffman huff[BZ2_MAX_GROUPS];
+} BZ2Tables;
 
-// Burrows-Wheeler Transform inverse
-static void bz2_inverse_bwt(uint8_t* data, int* tt, int origPtr, int blockSize) {
-  int counts[256] = { 0 };
-
-  // Count occurrences
-  for (int i = 0; i < blockSize; i++) {
-    counts[data[i]]++;
-  }
-
-  // Calculate cumulative counts
-  int cumul[256];
-  cumul[0] = 0;
-  for (int i = 1; i < 256; i++) {
-    cumul[i] = cumul[i - 1] + counts[i - 1];
-  }
-
-  // Build transformation vector
-  for (int i = 0; i < blockSize; i++) {
-    tt[cumul[data[i]]++] = i;
-  }
-
-  // Inverse transform
-  uint8_t* temp = (uint8_t*)malloc(blockSize);
-  if (!temp) return;
-
-  int idx = origPtr;
-  for (int i = 0; i < blockSize; i++) {
-    temp[i] = data[idx];
-    idx = tt[idx];
-  }
-
-  memcpy(data, temp, blockSize);
-  free(temp);
-}
-
-// Inverse Move-to-Front transform
-static void bz2_inverse_mtf(uint8_t* data, int blockSize) {
-  uint8_t mtf[256];
-  for (int i = 0; i < 256; i++) {
-    mtf[i] = (uint8_t)i;
-  }
-
-  for (int i = 0; i < blockSize; i++) {
-    uint8_t idx = data[i];
-    uint8_t val = mtf[idx];
-    data[i] = val;
-
-    // Move to front
-    for (int j = idx; j > 0; j--) {
-      mtf[j] = mtf[j - 1];
-    }
-    mtf[0] = val;
-  }
-}
-
-// Create Huffman decode tables
-static int bz2_create_decode_tables(int* limit, int* base, int* perm,
-  uint8_t* length, int minLen, int maxLen, int alphaSize) {
+static void bz2_build_huffman(BZ2Huffman* h, const uint8_t* len, int alphaSize) {
   int pp = 0;
-  for (int i = minLen; i <= maxLen; i++) {
-    for (int j = 0; j < alphaSize; j++) {
-      if (length[j] == i) {
-        perm[pp++] = j;
-      }
+  memset(h->count, 0, sizeof(h->count));
+  for (int l = 1; l <= BZ2_MAX_CODE_LEN; l++) {
+    for (int s = 0; s < alphaSize; s++) {
+      if (len[s] == l) { h->perm[pp++] = s; h->count[l]++; }
     }
   }
-
-  for (int i = 0; i < BZ2_MAX_CODE_LEN; i++) {
-    base[i] = 0;
-    limit[i] = 0;
-  }
-
-  int vec = 0;
-  for (int i = minLen; i <= maxLen; i++) {
-    int count = 0;
-    for (int j = 0; j < alphaSize; j++) {
-      if (length[j] == i) count++;
-    }
-    base[i] = vec;
-    vec += count;
-    limit[i] = vec - 1;
-    vec <<= 1;
-  }
-
-  for (int i = minLen + 1; i <= maxLen; i++) {
-    base[i] = ((limit[i - 1] + 1) << 1) - base[i];
-  }
-
-  return 0;
 }
 
-// Decode a block
-static int bz2_decompress_block(BZ2BitStream* bs, BZ2ByteVector* output) {
-  // Read block header
-  int blockMagic1 = bz2_read_bits(bs, 24);
-  int blockMagic2 = bz2_read_bits(bs, 24);
-  if (blockMagic1 != 0x314159 || blockMagic2 != 0x265359) {
-    return -1; // End of blocks or error
+static int bz2_decode_symbol(BZ2BitStream* bs, const BZ2Huffman* h) {
+  int code = 0, first = 0, index = 0;
+  for (int l = 1; l <= BZ2_MAX_CODE_LEN; l++) {
+    code |= (int)bz2_read_bit(bs);
+    if (bs->failed) return -1;
+    int count = h->count[l];
+    if (code - first < count) return h->perm[index + code - first];
+    index += count;
+    first = (first + count) << 1;
+    code <<= 1;
   }
+  return -1;
+}
 
-  // Read CRC
-  bz2_read_bits(bs, 32);
+static int bz2_decompress_block(BZ2BitStream* bs, BZ2ByteVector* output,
+  BZ2Tables* t, uint32_t* tt, int maxBlock) {
+  uint32_t storedCrc = bz2_read_bits(bs, 32);
+  if (bz2_read_bit(bs)) return -1;  
+  int origPtr = (int)bz2_read_bits(bs, 24);
 
-  // Read randomized flag
-  int randomized = bz2_read_bit(bs);
-  if (randomized) return -1; // Not supported
-
-  // Read origPtr
-  int origPtr = bz2_read_bits(bs, 24);
-
-  // Read used bitmap
-  int inUse16[16] = { 0 };
-  for (int i = 0; i < 16; i++) {
-    inUse16[i] = bz2_read_bit(bs);
-  }
-
-  bool inUse[256] = { false };
-  int symTotal = 0;
-  for (int i = 0; i < 16; i++) {
-    if (inUse16[i]) {
-      for (int j = 0; j < 16; j++) {
-        if (bz2_read_bit(bs)) {
-          inUse[i * 16 + j] = true;
-          symTotal++;
-        }
-      }
-    }
-  }
-
-  if (symTotal == 0) return -1;
-
-  // Create symbol map
   uint8_t seqToUnseq[256];
-  int idx = 0;
-  for (int i = 0; i < 256; i++) {
-    if (inUse[i]) {
-      seqToUnseq[idx++] = (uint8_t)i;
+  int symTotal = 0;
+  uint32_t used16 = bz2_read_bits(bs, 16);
+  for (int i = 0; i < 16; i++) {
+    if (!(used16 & (0x8000u >> i))) continue;
+    uint32_t used = bz2_read_bits(bs, 16);
+    for (int j = 0; j < 16; j++) {
+      if (used & (0x8000u >> j)) seqToUnseq[symTotal++] = (uint8_t)(i * 16 + j);
     }
   }
-  int alphaSize = symTotal + 2; // EOB + RUNA + RUNB
+  if (symTotal == 0) return -1;
+  int alphaSize = symTotal + 2;
 
-  // Read number of Huffman groups
-  int nGroups = bz2_read_bits(bs, 3);
-  if (nGroups < 2 || nGroups > 6) return -1;
-
-  // Read number of selectors
-  int nSelectors = bz2_read_bits(bs, 15);
+  int nGroups = (int)bz2_read_bits(bs, 3);
+  if (nGroups < 2 || nGroups > BZ2_MAX_GROUPS) return -1;
+  int nSelectors = (int)bz2_read_bits(bs, 15);
   if (nSelectors < 1) return -1;
 
-  // Read selector MTF values
-  uint8_t selectorMtf[BZ2_MAX_SELECTORS];
-  for (int i = 0; i < nSelectors; i++) {
-    int j = 0;
-    while (bz2_read_bit(bs)) {
-      j++;
-      if (j >= nGroups) return -1;
-    }
-    selectorMtf[i] = (uint8_t)j;
-  }
-
-  // Undo MTF on selectors
   uint8_t pos[BZ2_MAX_GROUPS];
   for (int i = 0; i < nGroups; i++) pos[i] = (uint8_t)i;
-
-  uint8_t selector[BZ2_MAX_SELECTORS];
   for (int i = 0; i < nSelectors; i++) {
-    uint8_t v = selectorMtf[i];
-    uint8_t tmp = pos[v];
-    while (v > 0) {
-      pos[v] = pos[v - 1];
-      v--;
+    int v = 0;
+    while (bz2_read_bit(bs)) {
+      if (++v >= nGroups) return -1;
     }
+    uint8_t tmp = pos[v];
+    while (v > 0) { pos[v] = pos[v - 1]; v--; }
     pos[0] = tmp;
-    selector[i] = tmp;
+    if (i < BZ2_MAX_SELECTORS) t->selector[i] = tmp;
   }
+  if (nSelectors > BZ2_MAX_SELECTORS) nSelectors = BZ2_MAX_SELECTORS;
 
-  // Read Huffman code lengths
-  uint8_t len[BZ2_MAX_GROUPS][BZ2_MAX_ALPHA_SIZE];
-  for (int t = 0; t < nGroups; t++) {
-    int curr = bz2_read_bits(bs, 5);
+  for (int g = 0; g < nGroups; g++) {
+    int curr = (int)bz2_read_bits(bs, 5);
     for (int i = 0; i < alphaSize; i++) {
       while (1) {
-        if (curr < 1 || curr > 20) return -1;
+        if (curr < 1 || curr > BZ2_MAX_CODE_LEN) return -1;
         if (!bz2_read_bit(bs)) break;
-        if (bz2_read_bit(bs)) curr--;
-        else curr++;
+        curr += bz2_read_bit(bs) ? -1 : 1;
       }
-      len[t][i] = (uint8_t)curr;
+      t->len[i] = (uint8_t)curr;
     }
+    bz2_build_huffman(&t->huff[g], t->len, alphaSize);
   }
+  if (bs->failed) return -1;
 
-  // Create decode tables
-  int limit[BZ2_MAX_GROUPS][BZ2_MAX_CODE_LEN];
-  int base[BZ2_MAX_GROUPS][BZ2_MAX_CODE_LEN];
-  int perm[BZ2_MAX_GROUPS][BZ2_MAX_ALPHA_SIZE];
-  int minLens[BZ2_MAX_GROUPS];
-
-  for (int t = 0; t < nGroups; t++) {
-    int minLen = 32, maxLen = 0;
-    for (int i = 0; i < alphaSize; i++) {
-      if (len[t][i] > maxLen) maxLen = len[t][i];
-      if (len[t][i] < minLen) minLen = len[t][i];
-    }
-    minLens[t] = minLen;
-    bz2_create_decode_tables(limit[t], base[t], perm[t], len[t], minLen, maxLen, alphaSize);
-  }
-
-  // Decode block data
-  uint8_t* blockData = (uint8_t*)malloc(900000);
-  if (!blockData) return -1;
-  int blockSize = 0;
-
-  int groupNo = 0;
-  int groupPos = 0;
-  int nextSym = 0;
-  int runLength = 0;
+  uint8_t mtf[256];
+  memcpy(mtf, seqToUnseq, (size_t)symTotal);
+  int counts[256] = { 0 };
+  int blockSize = 0, groupNo = 0, groupPos = 0;
+  int run = 0, runWeight = 1;
+  const BZ2Huffman* h = NULL;
 
   while (1) {
     if (groupPos == 0) {
-      groupNo = selector[nextSym];
-      nextSym++;
+      if (groupNo >= nSelectors) return -1;
+      h = &t->huff[t->selector[groupNo++]];
       groupPos = 50;
     }
     groupPos--;
 
-    int gSel = groupNo;
-    int zn = minLens[gSel];
-    int zvec = bz2_read_bits(bs, zn);
+    int sym = bz2_decode_symbol(bs, h);
+    if (sym < 0) return -1;
 
-    while (zvec > limit[gSel][zn]) {
-      if (zn > 20) {
-        free(blockData);
-        return -1;
-      }
-      zn++;
-      int bit = bz2_read_bit(bs);
-      if (bit < 0) {
-        free(blockData);
-        return -1;
-      }
-      zvec = (zvec << 1) | bit;
+    if (sym <= 1) {  /* RUNA / RUNB */
+      if (runWeight > maxBlock) return -1;
+      run += (sym + 1) * runWeight;
+      runWeight <<= 1;
+      continue;
     }
 
-    int sym = perm[gSel][zvec - base[gSel][zn]];
+    if (run > 0) {
+      if (run > maxBlock - blockSize) return -1;
+      uint8_t ch = mtf[0];
+      counts[ch] += run;
+      while (run > 0) { tt[blockSize++] = ch; run--; }
+    }
+    runWeight = 1;
 
-    if (sym == alphaSize - 1) break; // EOB
+    if (sym == alphaSize - 1) break;  /* end of block */
 
-    if (sym == 0 || sym == 1) { // RUNA or RUNB
-      if (runLength == 0) runLength = 1;
-      runLength += (sym + 1) << (runLength == 1 ? 0 : bz2_count_trailing_zeros(runLength));
+    int idx = sym - 1;
+    uint8_t ch = mtf[idx];
+    memmove(mtf + 1, mtf, (size_t)idx);
+    mtf[0] = ch;
+    if (blockSize >= maxBlock) return -1;
+    counts[ch]++;
+    tt[blockSize++] = ch;
+  }
+  if (origPtr >= blockSize) return -1;
+
+  int cumul[256];
+  cumul[0] = 0;
+  for (int i = 1; i < 256; i++) cumul[i] = cumul[i - 1] + counts[i - 1];
+  for (int i = 0; i < blockSize; i++) {
+    uint8_t ch = (uint8_t)(tt[i] & 0xff);
+    tt[cumul[ch]++] |= (uint32_t)i << 8;
+  }
+
+  uint32_t crcTable[256];
+  for (int i = 0; i < 256; i++) {
+    uint32_t c = (uint32_t)i << 24;
+    for (int k = 0; k < 8; k++) c = (c & 0x80000000u) ? (c << 1) ^ 0x04c11db7u : c << 1;
+    crcTable[i] = c;
+  }
+
+  uint32_t crc = 0xffffffffu;
+  uint32_t p = tt[origPtr] >> 8;
+  int last = -1, same = 0;
+  for (int i = 0; i < blockSize; i++) {
+    p = tt[p];
+    uint8_t ch = (uint8_t)(p & 0xff);
+    p >>= 8;
+
+    int copies = 1;
+    uint8_t out = ch;
+    if (same == 4) {  /* ch is a repeat count */
+      copies = ch;
+      out = (uint8_t)last;
+      same = 0;
     }
     else {
-      if (runLength > 0) {
-        uint8_t ch = seqToUnseq[0];
-        for (int i = 0; i < runLength; i++) {
-          if (blockSize >= 900000) {
-            free(blockData);
-            return -1;
-          }
-          blockData[blockSize++] = ch;
-        }
-        runLength = 0;
-      }
+      same = (ch == last) ? same + 1 : 1;
+      last = ch;
+    }
 
-      if (blockSize >= 900000) {
-        free(blockData);
-        return -1;
-      }
-      blockData[blockSize++] = seqToUnseq[sym - 1];
+    while (copies-- > 0) {
+      if (!bz2_bytevector_push(output, out)) return -1;
+      crc = (crc << 8) ^ crcTable[(crc >> 24) ^ out];
     }
   }
 
-  // Handle final run
-  if (runLength > 0) {
-    uint8_t ch = seqToUnseq[0];
-    for (int i = 0; i < runLength; i++) {
-      if (blockSize >= 900000) {
-        free(blockData);
-        return -1;
-      }
-      blockData[blockSize++] = ch;
-    }
-  }
-
-  // Inverse MTF
-  bz2_inverse_mtf(blockData, blockSize);
-
-  // Inverse BWT
-  int* tt = (int*)malloc(blockSize * sizeof(int));
-  if (!tt) {
-    free(blockData);
-    return -1;
-  }
-  bz2_inverse_bwt(blockData, tt, origPtr, blockSize);
-  free(tt);
-
-  // Add to output
-  for (int i = 0; i < blockSize; i++) {
-    if (!bz2_bytevector_push(output, blockData[i])) {
-      free(blockData);
-      return -1;
-    }
-  }
-
-  free(blockData);
-  return 0;
+  return (~crc == storedCrc) ? 0 : -1;
 }
 
-// Main decompression function
 static int bzip2_decompress(const uint8_t* input, size_t input_size, BZ2ByteVector* output) {
   if (input_size < 10) return -1;
-
-  // Check magic "BZh"
   if (input[0] != 'B' || input[1] != 'Z' || input[2] != 'h') return -1;
 
-  // Check block size (1-9)
-  int blockSize100k = input[3] - '0';
-  if (blockSize100k < 1 || blockSize100k > 9) return -1;
+  int level = input[3] - '0';
+  if (level < 1 || level > 9) return -1;
+  int maxBlock = level * 100000;
 
-  BZ2BitStream bs;
-  bz2_bitstream_init(&bs, input + 4, input_size - 4);
+  BZ2BitStream bs = { input + 4, input_size - 4, 0, 0, 0, false };
 
-  // Decompress all blocks
-  while (1) {
-    int result = bz2_decompress_block(&bs, output);
-    if (result < 0) {
-      // Check for stream end marker
-      int magic1 = bz2_read_bits(&bs, 24);
-      int magic2 = bz2_read_bits(&bs, 24);
-      if (magic1 == 0x177245 && magic2 == 0x385090) {
-        // Stream end marker found
-        return 0;
-      }
-      return -1;
-    }
+  BZ2Tables* tables = (BZ2Tables*)malloc(sizeof(BZ2Tables));
+  uint32_t* tt = (uint32_t*)malloc((size_t)maxBlock * sizeof(uint32_t));
+  int result = -1;
+
+  while (tables && tt) {
+    uint32_t magic1 = bz2_read_bits(&bs, 24);
+    uint32_t magic2 = bz2_read_bits(&bs, 24);
+    if (bs.failed) break;
+    if (magic1 == 0x177245 && magic2 == 0x385090) { result = 0; break; }  /* end of stream */
+    if (magic1 != 0x314159 || magic2 != 0x265359) break;
+    if (bz2_decompress_block(&bs, output, tables, tt, maxBlock) < 0) break;
   }
 
-  return 0;
+  free(tables);
+  free(tt);
+  return result;
 }
 
 #endif /* BZIP2_DECODER_H */
