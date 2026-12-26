@@ -12,7 +12,6 @@
 #include "StringConvert.h"
 #include "UpxUnpackHandler.h"
 
-
 class CHandler :
 	public IInArchive,
 	public IInArchiveGetStream,

@@ -1,6 +1,7 @@
 #pragma once
-#include "lzmadecoder.h"
+#include "LzmaDec.h"
 #include "zlibdecoder.h"
+#include "Alloc.h"
 #include <vector>
 #include <cstdint>
 #include <cstring>
@@ -11,31 +12,25 @@ namespace UpxSdkCodecs {
     uint8_t lc, uint8_t lp, uint8_t pb,
     std::vector<uint8_t>& out, size_t expectedSize)
   {
-    LZMACoreState cs;
-    memset(&cs, 0, sizeof(cs));
-    if (!lzma_core_state_set_props(&cs, lc, lp, pb)) {
+    if (lc > 8 || lp > 4 || pb > 4 || expectedSize > 0xFFFFFFFFu)
       return false;
-    }
-    lzma_core_state_reset(&cs);
 
-    LZMAStream stream;
-    stream.data = pSrc;
-    stream.size = nSrcSize;
-    stream.pos = 0;
+    const uint32_t dictSize = static_cast<uint32_t>(expectedSize);
+    Byte props[LZMA_PROPS_SIZE];
+    props[0] = static_cast<Byte>((pb * 5 + lp) * 9 + lc);
+    for (int i = 0; i < 4; i++)
+      props[1 + i] = static_cast<Byte>(dictSize >> (8 * i));
 
     out.assign(expectedSize, 0);
 
-    LZMAByteVector outVec;
-    outVec.data = out.data();       
-    outVec.length = 0;
-    outVec.capacity = expectedSize; 
+    SizeT destLen = expectedSize;
+    SizeT srcLen = nSrcSize;
+    ELzmaStatus status;
+    const SRes rc = LzmaDecode(out.data(), &destLen, pSrc, &srcLen,
+      props, LZMA_PROPS_SIZE, LZMA_FINISH_ANY, &status, &g_Alloc);
 
-    int rc = lzma_core_decode_chunk(&cs, &stream, &outVec, expectedSize);
-    lzma_core_state_free(&cs);
-
-    bool ok = (rc == 0) && (outVec.length == expectedSize);
-    out.resize(outVec.length);
-    return ok;
+    out.resize(destLen);
+    return rc == SZ_OK && destLen == expectedSize;
   }
 
   inline bool DeflateDecodeRaw(const uint8_t* pSrc, size_t nSrcSize,
@@ -49,7 +44,7 @@ namespace UpxSdkCodecs {
     size_t consumed = 0;
     int rc = zlib_decompress_deflate(pSrc, static_cast<uint32_t>(nSrcSize), &outVec, &consumed);
 
-    bool ok = (rc == 0);
+    bool ok = (rc == 0) && (outVec.length == expectedSize);
     out.resize(outVec.length);
     return ok;
   }

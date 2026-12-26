@@ -25,8 +25,6 @@ static ByteVector* bytevector_create(size_t initial_size) {
   return bv;
 }
 
-// Wrap a caller-owned fixed buffer. push() will fail (return 0) instead of
-// growing/reallocating once `size` bytes have been written.
 static void bytevector_init_fixed(ByteVector* bv, uint8_t* buffer, size_t buffer_size) {
   bv->data = buffer;
   bv->length = 0;
