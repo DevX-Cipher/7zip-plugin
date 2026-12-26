@@ -13,19 +13,13 @@
 #include "IArchive.h"
 #include "MyCom.h"
 #include <chrono>
+#include "log.h"
 #include "innoscript.h"
 
-namespace {
-	inline void DbgLog(const char* fmt, ...)
-	{
-		char buf[512];
-		va_list args;
-		va_start(args, fmt);
-		vsnprintf(buf, sizeof(buf), fmt, args);
-		va_end(args);
-		OutputDebugStringA(buf);
-	}
-}
+#include <cstdarg>
+#include <share.h>
+#include <shlobj.h>
+#pragma comment(lib, "shell32.lib")
 
 class InnoSetupInstallerHandler {
 public:
@@ -37,6 +31,7 @@ public:
 		std::vector<uint8_t> decompressedData;
 
 		bool hasChunkData = false;
+		bool callOptimized = false;
 		UInt64 chunkFileOffset = 0;
 		int64_t chunkStreamCompressedSize = 0;
 		int64_t chunkSubOffset = 0;
@@ -86,6 +81,8 @@ private:
 		int64_t originalSize = 0;
 		int64_t chunkCompressedSize = 0;
 		std::vector<uint8_t> sha256;  // 32 bytes
+		uint32_t startOffset = 0;
+		bool callOptimized = false;
 	};
 
 	struct FileEntry {
@@ -119,6 +116,131 @@ namespace {
 
 	const uint8_t g_aRDlPtSMagic[] = { 0x72, 0x44, 0x6C, 0x50, 0x74, 0x53, 0xCD, 0xE6, 0xD7, 0x7B, 0x0B, 0x2A };
 	const size_t g_nRDlPtSMagicSize = 12;
+
+	bool InflateZlib(const uint8_t* in, size_t len, std::vector<char>& out)
+	{
+		size_t pos = 2;	// skip zlib header
+		uint32_t buf = 0;
+		int cnt = 0;
+		bool err = false;
+
+		auto bits = [&](int n) -> int {
+			while (cnt < n) {
+				if (pos >= len) { err = true; return 0; }
+				buf |= (uint32_t)in[pos++] << cnt;
+				cnt += 8;
+			}
+			int v = (int)(buf & ((1u << n) - 1));
+			buf >>= n;
+			cnt -= n;
+			return v;
+			};
+
+		struct Huff { short count[16]; short sym[288]; };
+
+		auto build = [](Huff& h, const uint8_t* lens, int n) {
+			short offs[16] = {};
+			memset(h.count, 0, sizeof(h.count));
+			for (int i = 0; i < n; i++) h.count[lens[i]]++;
+			for (int l = 1; l < 15; l++) offs[l + 1] = offs[l] + h.count[l];
+			for (int i = 0; i < n; i++)
+				if (lens[i]) h.sym[offs[lens[i]]++] = (short)i;
+			};
+
+		auto decode = [&](const Huff& h) -> int {
+			int code = 0, first = 0, index = 0;
+			for (int l = 1; l <= 15; l++) {
+				code |= bits(1);
+				int c = h.count[l];
+				if (code - first < c) return h.sym[index + code - first];
+				index += c;
+				first = (first + c) << 1;
+				code <<= 1;
+			}
+			err = true;
+			return -1;
+			};
+
+		static const int lbase[29] = { 3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258 };
+		static const int lext[29] = { 0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0 };
+		static const int dbase[30] = { 1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577 };
+		static const int dext[30] = { 0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13 };
+		static const int order[19] = { 16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15 };
+
+		out.clear();
+		int last = 0;
+		do {
+			last = bits(1);
+			int type = bits(2);
+			if (err || type == 3) return false;
+
+			if (type == 0) {	// stored block
+				buf = 0; cnt = 0;
+				if (pos + 4 > len) return false;
+				size_t n = in[pos] | ((size_t)in[pos + 1] << 8);
+				pos += 4;
+				if (n > len - pos) return false;
+				out.insert(out.end(), in + pos, in + pos + n);
+				pos += n;
+				continue;
+			}
+
+			Huff lit, dist;
+			uint8_t lens[320] = {};
+
+			if (type == 1) {	// fixed codes
+				for (int i = 0; i < 288; i++)
+					lens[i] = i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8;
+				build(lit, lens, 288);
+				memset(lens, 5, 30);
+				build(dist, lens, 30);
+			}
+			else {	// dynamic codes
+				int nlit = bits(5) + 257, ndist = bits(5) + 1, ncode = bits(4) + 4;
+				uint8_t cl[19] = {};
+				for (int i = 0; i < ncode; i++) cl[order[i]] = (uint8_t)bits(3);
+				Huff ch;
+				build(ch, cl, 19);
+
+				for (int i = 0; i < nlit + ndist; ) {
+					int s = decode(ch);
+					if (err) return false;
+					if (s < 16) { lens[i++] = (uint8_t)s; continue; }
+					uint8_t v = 0;
+					int rep;
+					if (s == 16) {
+						if (i == 0) return false;
+						v = lens[i - 1];
+						rep = 3 + bits(2);
+					}
+					else if (s == 17) rep = 3 + bits(3);
+					else rep = 11 + bits(7);
+					if (i + rep > nlit + ndist) return false;
+					while (rep--) lens[i++] = v;
+				}
+				build(lit, lens, nlit);
+				build(dist, lens + nlit, ndist);
+			}
+
+			for (;;) {
+				int s = decode(lit);
+				if (err) return false;
+				if (s == 256) break;
+				if (s < 256) { out.push_back((char)s); continue; }
+				s -= 257;
+				if (s >= 29) return false;
+				int length = lbase[s] + bits(lext[s]);
+				int d = decode(dist);
+				if (err || d >= 30) return false;
+				size_t back = (size_t)dbase[d] + bits(dext[d]);
+				if (err || back > out.size()) return false;
+				while (length--) out.push_back(out[out.size() - back]);
+				if (out.size() > ((size_t)1 << 30)) return false;
+			}
+		} while (!last);
+
+		return !err;
+	}
 
 	bool isSpaceChar(char c)
 	{
@@ -353,7 +475,7 @@ InnoSetupInstallerHandler::OffsetTable InnoSetupInstallerHandler::FindOffsetTabl
 	uint64_t nHeaderOffsetNew = ReadU64LE(nDataOffset + 28);
 	uint64_t nDataOffsetNew = ReadU64LE(nDataOffset + 36);
 
-	DbgLog("[InnoSetup]   FindOffsetTable DEBUG: headerOld=0x%X dataOld=0x%X headerNew=0x%llX dataNew=0x%llX revision=%u fileSize=0x%llX\n",
+	logDebug("[InnoSetup]   FindOffsetTable DEBUG: headerOld=0x%X dataOld=0x%X headerNew=0x%llX dataNew=0x%llX revision=%u fileSize=0x%llX\n",
 		nHeaderOffsetOld, nDataOffsetOld,
 		(unsigned long long)nHeaderOffsetNew, (unsigned long long)nDataOffsetNew,
 		result.revision, (unsigned long long)nSizeForCheck);
@@ -361,16 +483,16 @@ InnoSetupInstallerHandler::OffsetTable InnoSetupInstallerHandler::FindOffsetTabl
 	if (result.revision >= 2) {
 		result.headerOffset = (uint32_t)nHeaderOffsetNew;
 		result.dataOffset = (uint32_t)nDataOffsetNew;
-		DbgLog("[InnoSetup]   FindOffsetTable: revision=%u -> using 64-bit Offset0/Offset1 layout\n", result.revision);
+		logDebug("[InnoSetup]   FindOffsetTable: revision=%u -> using 64-bit Offset0/Offset1 layout\n", result.revision);
 	}
 	else {
 		result.headerOffset = nHeaderOffsetOld;
 		result.dataOffset = nDataOffsetOld;
-		DbgLog("[InnoSetup]   FindOffsetTable: revision=%u -> using 32-bit legacy layout\n", result.revision);
+		logDebug("[InnoSetup]   FindOffsetTable: revision=%u -> using 32-bit legacy layout\n", result.revision);
 	}
 	result.isValid = true;
 
-	DbgLog("[InnoSetup]   FindOffsetTable: tableOffset=0x%llX revision=%u headerOffset=0x%X dataOffset=0x%X fileSize=0x%llX\n",
+	logDebug("[InnoSetup]   FindOffsetTable: tableOffset=0x%llX revision=%u headerOffset=0x%X dataOffset=0x%X fileSize=0x%llX\n",
 		(unsigned long long)result.tableOffset, result.revision, result.headerOffset, result.dataOffset,
 		(unsigned long long)GetSize());
 
@@ -384,10 +506,10 @@ InnoSetupInstallerHandler::OffsetTable InnoSetupInstallerHandler::FindOffsetTabl
 				snprintf(tmp, sizeof(tmp), "%02X ", (uint8_t)baRaw[i]);
 				strcat_s(hexBuf, tmp);
 			}
-			DbgLog("[InnoSetup]   raw table bytes (52): %s\n", hexBuf);
+			logDebug("[InnoSetup]   raw table bytes (52): %s\n", hexBuf);
 		}
 		else {
-			DbgLog("[InnoSetup]   raw table dump FAILED, got %zu bytes (wanted 52)\n", baRaw.size());
+			logDebug("[InnoSetup]   raw table dump FAILED, got %zu bytes (wanted 52)\n", baRaw.size());
 		}
 	}
 
@@ -430,7 +552,6 @@ std::vector<char> InnoSetupInstallerHandler::DecompressLZMA1(const std::vector<c
 	uint32_t dict = src[1] | ((uint32_t)src[2] << 8) | ((uint32_t)src[3] << 16) | ((uint32_t)src[4] << 24);
 	const bool isLzma1 = (dict > 0) && (dict <= 0x10000000);
 
-	// ---- Known size: one-shot ----
 	if (expectedSize != 0)
 	{
 		if (expectedSize > nMaxOutput)
@@ -545,10 +666,10 @@ std::vector<char> InnoSetupInstallerHandler::ReadBlockStream(UInt64 offset, UInt
 				snprintf(tmp, sizeof(tmp), "%02X ", (uint8_t)baDump[i]);
 				strcat_s(hexBuf, tmp);
 			}
-			DbgLog("[InnoSetup]     ReadBlockStream @0x%llX raw16: %s\n", (unsigned long long)offset, hexBuf);
+			logDebug("[InnoSetup]     ReadBlockStream @0x%llX raw16: %s\n", (unsigned long long)offset, hexBuf);
 		}
 		else {
-			DbgLog("[InnoSetup]     ReadBlockStream @0x%llX: failed to read 16 bytes for dump\n", (unsigned long long)offset);
+			logDebug("[InnoSetup]     ReadBlockStream @0x%llX: failed to read 16 bytes for dump\n", (unsigned long long)offset);
 		}
 	}
 
@@ -581,7 +702,7 @@ std::vector<char> InnoSetupInstallerHandler::ReadBlockStream(UInt64 offset, UInt
 	}
 
 	if (nHeaderSize == 0) {
-		DbgLog("[InnoSetup]     ReadBlockStream @0x%llX: neither old(9) nor new(13) header format looked sane -- ABORT\n",
+		logDebug("[InnoSetup]     ReadBlockStream @0x%llX: neither old(9) nor new(13) header format looked sane -- ABORT\n",
 			(unsigned long long)offset);
 		if (consumed) *consumed = 0;
 		return std::vector<char>();
@@ -589,11 +710,11 @@ std::vector<char> InnoSetupInstallerHandler::ReadBlockStream(UInt64 offset, UInt
 
 	UInt64 nConsumed = nHeaderSize + nStoredSize;
 
-	DbgLog("[InnoSetup]     ReadBlockStream @0x%llX: headerSize=%llu storedSize=%llu compressedFlag=%u consumed=%llu (fileSize=0x%llX)\n",
+	logDebug("[InnoSetup]     ReadBlockStream @0x%llX: headerSize=%llu storedSize=%llu compressedFlag=%u consumed=%llu (fileSize=0x%llX)\n",
 		(unsigned long long)offset, (unsigned long long)nHeaderSize, (unsigned long long)nStoredSize, nCompressedFlag, (unsigned long long)nConsumed, (unsigned long long)nFileSize);
 
 	if (offset + nConsumed > nFileSize) {
-		DbgLog("[InnoSetup]     ReadBlockStream @0x%llX: offset+consumed (0x%llX) exceeds fileSize -- ABORT\n",
+		logDebug("[InnoSetup]     ReadBlockStream @0x%llX: offset+consumed (0x%llX) exceeds fileSize -- ABORT\n",
 			(unsigned long long)offset, (unsigned long long)(offset + nConsumed));
 		if (consumed) *consumed = 0;
 		return std::vector<char>();
@@ -606,7 +727,13 @@ std::vector<char> InnoSetupInstallerHandler::ReadBlockStream(UInt64 offset, UInt
 	if (consumed) *consumed = nConsumed;
 
 	if (nCompressedFlag == 1) {
-		return DecompressLZMA1(baPayload);
+		std::vector<char> out = DecompressLZMA1(baPayload);
+		if (out.empty() && baPayload.size() >= 5) {
+			const uint8_t* p = (const uint8_t*)baPayload.data();
+			logDebug("[InnoSetup] LZMA FAILED @0x%llX in=%zu first5=%02X %02X %02X %02X %02X\n",
+				(unsigned long long)offset, baPayload.size(), p[0], p[1], p[2], p[3], p[4]);
+		}
+		return out;
 	}
 
 	return baPayload;
@@ -679,7 +806,7 @@ std::vector<InnoSetupInstallerHandler::DataEntry> InnoSetupInstallerHandler::Par
 		};
 
 	const int32_t nCandidateFieldBases[] = { 12, 16 };
-	const int32_t nMinEntrySize = 68;  
+	const int32_t nMinEntrySize = 68;
 	const int32_t nMaxEntrySize = 128;
 	const int64_t nSaneMaxSize = (int64_t)1 << 40;
 
@@ -730,6 +857,8 @@ std::vector<InnoSetupInstallerHandler::DataEntry> InnoSetupInstallerHandler::Par
 		const char* pEntry = baBlock2.data() + nBase;
 
 		DataEntry entry;
+		entry.startOffset = readLE32(pEntry + 8);
+		entry.callOptimized = nEntrySize == 74 && (pEntry[72] & 0x10) != 0;
 		entry.chunkSubOffset = readLE64(pEntry + nFieldBase);
 		entry.originalSize = readLE64(pEntry + nFieldBase + 8);
 		entry.chunkCompressedSize = readLE64(pEntry + nFieldBase + 16);
@@ -781,8 +910,48 @@ std::vector<InnoSetupInstallerHandler::FileEntry> InnoSetupInstallerHandler::Par
 		std::sort(listPatternPositions.begin(), listPatternPositions.end());
 	}
 
-	DbgLog("[InnoSetup]   ParseFileEntries: found %zu {app}/{tmp} pattern positions\n", listPatternPositions.size());
-	if (listPatternPositions.empty()) return listResult;
+	logDebug("[InnoSetup]   ParseFileEntries: found %zu {app}/{tmp} pattern positions\n", listPatternPositions.size());
+	if (listPatternPositions.empty()) {
+		const size_t len = baBlock1.size();
+
+		auto parseOne = [&](size_t& pos, FileEntry& e) -> bool {
+			size_t p = pos;
+			for (int s = 0; s < 10; s++) {
+				if (p + 4 > len) return false;
+				uint32_t n = readLE32At((int32_t)p);
+				p += 4;
+				if (n > len - p) return false;
+				if (s == 1) {
+					if (n == 0 || n > 1000 || baBlock1[p] != '{') return false;
+					e.destName.assign(baBlock1.data() + p, n);
+				}
+				p += n;
+			}
+			if (p + 43 > len) return false;
+			e.locationEntry = (int32_t)readLE32At((int32_t)p + 20);
+			if (e.locationEntry < -1 || e.locationEntry >= nNumFiles) return false;
+			if ((uint8_t)baBlock1[p + 42] > 1) return false;
+			pos = p + 43;
+			return true;
+			};
+
+		size_t bestStart = 0, bestCount = 0;
+		for (size_t start = 0; start < len; start++) {
+			size_t pos = start, count = 0;
+			FileEntry e;
+			while (parseOne(pos, e)) count++;
+			if (count > bestCount) { bestCount = count; bestStart = start; }
+		}
+
+		size_t pos = bestStart;
+		for (size_t i = 0; i < bestCount; i++) {
+			FileEntry e;
+			parseOne(pos, e);
+			listResult.push_back(e);
+		}
+		logDebug("[InnoSetup]   ANSI parse: %zu entries\n", bestCount);
+		return listResult;
+	}
 
 	const int32_t nDefaultNumericSize = 39;
 	int32_t nBestScore = 0;
@@ -897,19 +1066,19 @@ std::vector<InnoSetupInstallerHandler::FileEntry> InnoSetupInstallerHandler::Par
 			nBestEntryStart = nCandidateStart;
 			nBestNumStrings = nStringCount;
 			nBestNumericSize = nProbeNumericSize;
-			DbgLog("[InnoSetup]   candidate %zu/%zu: new best score=%d strings=%d numericSize=%d\n",
+			logDebug("[InnoSetup]   candidate %zu/%zu: new best score=%d strings=%d numericSize=%d\n",
 				p, listPatternPositions.size(), nBestScore, nBestNumStrings, nBestNumericSize);
 		}
 
 		if ((p % 200) == 0) {
-			DbgLog("[InnoSetup]   ...scanned %zu/%zu candidates so far, bestScore=%d\n",
+			logDebug("[InnoSetup]   ...scanned %zu/%zu candidates so far, bestScore=%d\n",
 				p, listPatternPositions.size(), nBestScore);
 		}
 
 		if (nBestScore >= 10) break;
 	}
 
-	DbgLog("[InnoSetup]   ParseFileEntries: candidate scan finished, bestScore=%d bestStart=%d\n",
+	logDebug("[InnoSetup]   ParseFileEntries: candidate scan finished, bestScore=%d bestStart=%d\n",
 		nBestScore, nBestEntryStart);
 
 	if (nBestEntryStart == -1) return listResult;
@@ -1085,6 +1254,17 @@ std::vector<char> InnoSetupInstallerHandler::DecompressDataChunk(UInt64 nChunkOf
 	std::vector<char> baHeader;
 	if (!ReadArray(nAfterMagicOffset, 5, baHeader) || baHeader.size() != 5) return std::vector<char>();
 
+	uint8_t z0 = (uint8_t)baHeader[0], z1 = (uint8_t)baHeader[1];
+	if ((z0 & 0x0F) == 8 && ((z0 << 8) | z1) % 31 == 0) {
+		std::vector<char> baComp, baOut;
+		ReadArray(nAfterMagicOffset, (UInt64)nDataAfterMagic, baComp);
+		if (!InflateZlib((const uint8_t*)baComp.data(), baComp.size(), baOut)) {
+			logDebug("[InnoSetup] zlib FAILED @0x%llX\n", (unsigned long long)nChunkOffset);
+			baOut.clear();
+		}
+		return baOut;
+	}
+
 	uint32_t nDictSize = (uint8_t)baHeader[1] | ((uint32_t)(uint8_t)baHeader[2] << 8) | ((uint32_t)(uint8_t)baHeader[3] << 16) |
 		((uint32_t)(uint8_t)baHeader[4] << 24);
 	bool bIsLzma1 = (nDictSize > 0) && (nDictSize <= 0x10000000);
@@ -1112,11 +1292,11 @@ std::vector<char> InnoSetupInstallerHandler::DecompressDataChunk(UInt64 nChunkOf
 bool InnoSetupInstallerHandler::ParseRealInnoSetup(UInt64 /*signatureOffset*/)
 {
 	auto t0 = std::chrono::steady_clock::now();
-	DbgLog("[InnoSetup] ParseRealInnoSetup: BEGIN, calling FindOffsetTable...\n");
+	logDebug("[InnoSetup] ParseRealInnoSetup: BEGIN, calling FindOffsetTable...\n");
 
 	OffsetTable offsetTable = FindOffsetTable();
 
-	DbgLog("[InnoSetup] FindOffsetTable done, isValid=%d headerOffset=0x%X dataOffset=0x%X\n",
+	logDebug("[InnoSetup] FindOffsetTable done, isValid=%d headerOffset=0x%X dataOffset=0x%X\n",
 		offsetTable.isValid, offsetTable.headerOffset, offsetTable.dataOffset);
 
 	if (!offsetTable.isValid) {
@@ -1129,7 +1309,7 @@ bool InnoSetupInstallerHandler::ParseRealInnoSetup(UInt64 /*signatureOffset*/)
 	UInt64 nFileSize = GetSize();
 
 	if ((nSetup0Offset >= nFileSize) || (nDataStreamOffset >= nFileSize)) {
-		DbgLog("[InnoSetup] ABORT: header/data offset OUT OF BOUNDS. headerOffset=0x%llX dataOffset=0x%llX fileSize=0x%llX\n",
+		logDebug("[InnoSetup] ABORT: header/data offset OUT OF BOUNDS. headerOffset=0x%llX dataOffset=0x%llX fileSize=0x%llX\n",
 			(unsigned long long)nSetup0Offset, (unsigned long long)nDataStreamOffset, (unsigned long long)nFileSize);
 		std::fprintf(stderr, "[diag] header/data offset out of file bounds (fileSize=%llu)\n", (unsigned long long)nFileSize);
 		return false;
@@ -1150,7 +1330,7 @@ bool InnoSetupInstallerHandler::ParseRealInnoSetup(UInt64 /*signatureOffset*/)
 				unsigned char c = (unsigned char)baIdDump[i];
 				sAsText.push_back((c >= 32 && c < 127) ? (char)c : '.');
 			}
-			DbgLog("[InnoSetup]   setup0 @0x%llX first %d bytes as text: %s\n",
+			logDebug("[InnoSetup]   setup0 @0x%llX first %d bytes as text: %s\n",
 				(unsigned long long)nSetup0Offset, nDumpLen, sAsText.c_str());
 
 			std::vector<char> hexBuf(3 * nDumpLen + 1, 0);
@@ -1159,7 +1339,7 @@ bool InnoSetupInstallerHandler::ParseRealInnoSetup(UInt64 /*signatureOffset*/)
 				snprintf(tmp, sizeof(tmp), "%02X ", (uint8_t)baIdDump[i]);
 				strcat_s(hexBuf.data(), hexBuf.size(), tmp);
 			}
-			DbgLog("[InnoSetup]   setup0 @0x%llX first %d bytes hex: %s\n",
+			logDebug("[InnoSetup]   setup0 @0x%llX first %d bytes hex: %s\n",
 				(unsigned long long)nSetup0Offset, nDumpLen, hexBuf.data());
 
 			for (int i = 0; i + 9 <= nDumpLen; i++) {
@@ -1167,7 +1347,7 @@ bool InnoSetupInstallerHandler::ParseRealInnoSetup(UInt64 /*signatureOffset*/)
 					| ((uint32_t)(uint8_t)baIdDump[i + 6] << 16) | ((uint32_t)(uint8_t)baIdDump[i + 7] << 24);
 				uint8_t flag = (uint8_t)baIdDump[i + 8];
 				if (storedSize > 100 && storedSize < 10 * 1024 * 1024 && (flag == 0 || flag == 1)) {
-					DbgLog("[InnoSetup]     candidate block header @ +%d (0x%X from setup0): storedSize=%u flag=%u\n",
+					logDebug("[InnoSetup]     candidate block header @ +%d (0x%X from setup0): storedSize=%u flag=%u\n",
 						i, i, storedSize, flag);
 				}
 			}
@@ -1178,13 +1358,13 @@ bool InnoSetupInstallerHandler::ParseRealInnoSetup(UInt64 /*signatureOffset*/)
 	UInt64 nBlock1Consumed = 0;
 	std::vector<char> baBlock1;
 	{
-		DbgLog("[InnoSetup]   --- probing candidate block1 offsets (byte-by-byte, real attempt) ---\n");
+		logDebug("[InnoSetup]   --- probing candidate block1 offsets (byte-by-byte, real attempt) ---\n");
 
-		const int64_t nSearchStart = 20;   
-		const int64_t nSearchEnd = 65536;   
+		const int64_t nSearchStart = 20;
+		const int64_t nSearchEnd = 65536;
 
 		int nLoggedCandidates = 0;
-		const int nMaxLogCandidates = 60; 
+		const int nMaxLogCandidates = 60;
 
 		for (int64_t nDelta = nSearchStart; nDelta <= nSearchEnd; nDelta++) {
 			UInt64 nCandidate = nSetup0Offset + (UInt64)nDelta;
@@ -1209,7 +1389,7 @@ bool InnoSetupInstallerHandler::ParseRealInnoSetup(UInt64 /*signatureOffset*/)
 			if (!bWorthTrying) continue;
 
 			if (nLoggedCandidates < nMaxLogCandidates) {
-				DbgLog("[InnoSetup]     raw candidate +%lld (0x%llX): storedSize=%u flag=%u\n",
+				logDebug("[InnoSetup]     raw candidate +%lld (0x%llX): storedSize=%u flag=%u\n",
 					(long long)nDelta, (unsigned long long)nCandidate, nCandStoredSize, nCandFlag);
 				nLoggedCandidates++;
 			}
@@ -1226,7 +1406,7 @@ bool InnoSetupInstallerHandler::ParseRealInnoSetup(UInt64 /*signatureOffset*/)
 						snprintf(tmp, sizeof(tmp), "%02X ", c);
 						hexBuf += tmp;
 					}
-					DbgLog("[InnoSetup]     FAILED candidate +%lld extra 32 raw bytes (post header, pre-strip): %s\n",
+					logDebug("[InnoSetup]     FAILED candidate +%lld extra 32 raw bytes (post header, pre-strip): %s\n",
 						(long long)nDelta, hexBuf.c_str());
 				}
 			}
@@ -1242,7 +1422,7 @@ bool InnoSetupInstallerHandler::ParseRealInnoSetup(UInt64 /*signatureOffset*/)
 
 				bool bPlausibleSize = baTry.size() >= 512;
 
-				DbgLog("[InnoSetup]     candidate +%lld (0x%llX): storedSize=%u flag=%u -> decompressed size=%zu looksLikeHeader=%d plausibleSize=%d\n",
+				logDebug("[InnoSetup]     candidate +%lld (0x%llX): storedSize=%u flag=%u -> decompressed size=%zu looksLikeHeader=%d plausibleSize=%d\n",
 					(long long)nDelta, (unsigned long long)nCandidate, nCandStoredSize, nCandFlag, baTry.size(),
 					bLooksLikeHeader, bPlausibleSize);
 
@@ -1250,20 +1430,20 @@ bool InnoSetupInstallerHandler::ParseRealInnoSetup(UInt64 /*signatureOffset*/)
 					nBlock1Offset = nCandidate;
 					nBlock1Consumed = nTryConsumed;
 					baBlock1 = std::move(baTry);
-					DbgLog("[InnoSetup]     ^ ACCEPTED as real block1 (delta=%lld)\n", (long long)nDelta);
+					logDebug("[InnoSetup]     ^ ACCEPTED as real block1 (delta=%lld)\n", (long long)nDelta);
 					break;
 				}
 			}
 		}
-		DbgLog("[InnoSetup]   --- end probe ---\n");
+		logDebug("[InnoSetup]   --- end probe ---\n");
 	}
 
 	if (baBlock1.empty()) {
-		DbgLog("[InnoSetup] Reading block stream 1 at default 0x%llX (probe found nothing)...\n", (unsigned long long)nBlock1Offset);
+		logDebug("[InnoSetup] Reading block stream 1 at default 0x%llX (probe found nothing)...\n", (unsigned long long)nBlock1Offset);
 		baBlock1 = ReadBlockStream(nBlock1Offset, &nBlock1Consumed);
 	}
 
-	DbgLog("[InnoSetup] block1 size=%zu consumed=%llu (%.2fs elapsed)\n",
+	logDebug("[InnoSetup] block1 size=%zu consumed=%llu (%.2fs elapsed)\n",
 		baBlock1.size(), (unsigned long long)nBlock1Consumed,
 		std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
 	if (baBlock1.empty()) {
@@ -1273,9 +1453,9 @@ bool InnoSetupInstallerHandler::ParseRealInnoSetup(UInt64 /*signatureOffset*/)
 
 	UInt64 nBlock2Offset = nBlock1Offset + nBlock1Consumed;
 	UInt64 nBlock2Consumed = 0;
-	DbgLog("[InnoSetup] Reading block stream 2 at 0x%llX...\n", (unsigned long long)nBlock2Offset);
+	logDebug("[InnoSetup] Reading block stream 2 at 0x%llX...\n", (unsigned long long)nBlock2Offset);
 	std::vector<char> baBlock2 = ReadBlockStream(nBlock2Offset, &nBlock2Consumed);
-	DbgLog("[InnoSetup] block2 size=%zu consumed=%llu (%.2fs elapsed)\n",
+	logDebug("[InnoSetup] block2 size=%zu consumed=%llu (%.2fs elapsed)\n",
 		baBlock2.size(), (unsigned long long)nBlock2Consumed,
 		std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
 	if (baBlock2.empty()) {
@@ -1292,12 +1472,12 @@ bool InnoSetupInstallerHandler::ParseRealInnoSetup(UInt64 /*signatureOffset*/)
 			snprintf(tmp, sizeof(tmp), "%02X ", (uint8_t)baBlock2[i]);
 			hexBuf += tmp;
 		}
-		DbgLog("[InnoSetup]   block2 first %zu bytes hex: %s\n", nDumpLen, hexBuf.c_str());
+		logDebug("[InnoSetup]   block2 first %zu bytes hex: %s\n", nDumpLen, hexBuf.c_str());
 	}
 
-	DbgLog("[InnoSetup] Calling ParseDataEntries (block2 size=%zu)...\n", baBlock2.size());
+	logDebug("[InnoSetup] Calling ParseDataEntries (block2 size=%zu)...\n", baBlock2.size());
 	std::vector<DataEntry> listDataEntries = ParseDataEntries(baBlock2);
-	DbgLog("[InnoSetup] ParseDataEntries done: %zu entries (%.2fs elapsed)\n",
+	logDebug("[InnoSetup] ParseDataEntries done: %zu entries (%.2fs elapsed)\n",
 		listDataEntries.size(),
 		std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
 	if (listDataEntries.empty()) {
@@ -1307,9 +1487,11 @@ bool InnoSetupInstallerHandler::ParseRealInnoSetup(UInt64 /*signatureOffset*/)
 
 	int32_t nNumDataEntries = (int32_t)listDataEntries.size();
 
-	DbgLog("[InnoSetup] Calling ParseFileEntries (numDataEntries=%d, block1 size=%zu)...\n",
+	logDebug("[InnoSetup] Calling ParseFileEntries (numDataEntries=%d, block1 size=%zu)...\n",
 		nNumDataEntries, baBlock1.size());
 	InnoScript::Result script = InnoScript::Build(baBlock1, version);
+	logDebug("[InnoSetup] InnoScript ok=%d numLocations=%d expected=%d version='%s'\n",
+		(int)script.ok, (int)script.numLocations, nNumDataEntries, version.c_str());
 	script.ok = script.ok && script.numLocations == nNumDataEntries;
 
 	std::vector<FileEntry> listFileEntries;
@@ -1324,7 +1506,7 @@ bool InnoSetupInstallerHandler::ParseRealInnoSetup(UInt64 /*signatureOffset*/)
 	else {
 		listFileEntries = ParseFileEntries(baBlock1, nNumDataEntries);
 	}
-	DbgLog("[InnoSetup] ParseFileEntries done: %zu entries (%.2fs elapsed)\n",
+	logDebug("[InnoSetup] ParseFileEntries done: %zu entries (%.2fs elapsed)\n",
 		listFileEntries.size(),
 		std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
 	if (listFileEntries.empty()) {
@@ -1369,6 +1551,7 @@ bool InnoSetupInstallerHandler::ParseRealInnoSetup(UInt64 /*signatureOffset*/)
 		}
 	}
 
+	std::map<std::string, std::vector<int32_t>> seen;
 	for (size_t i = 0; i < listFileEntries.size(); i++) {
 		const FileEntry& fileEntry = listFileEntries[i];
 		int32_t nLocIdx = fileEntry.locationEntry;
@@ -1381,6 +1564,21 @@ bool InnoSetupInstallerHandler::ParseRealInnoSetup(UInt64 /*signatureOffset*/)
 		std::replace(sFileName.begin(), sFileName.end(), '\\', '/');
 
 		FileInfo info;
+		std::string key = sFileName;
+		for (char& c : key) c = (char)tolower((unsigned char)c);
+
+		std::vector<int32_t>& locs = seen[key];
+		if (std::find(locs.begin(), locs.end(), nLocIdx) != locs.end())
+			continue;
+		if (!locs.empty()) {
+			size_t slash = sFileName.find_last_of('/');
+			size_t dot = sFileName.find_last_of('.');
+			if (dot == std::string::npos || (slash != std::string::npos && dot < slash))
+				dot = sFileName.size();
+			sFileName.insert(dot, "," + std::to_string(locs.size()));
+		}
+		locs.push_back(nLocIdx);
+
 		info.path = sFileName;
 		info.uncompressedSize = (uint64_t)dataEntry.originalSize;
 		info.compressedSize = (uint64_t)dataEntry.chunkCompressedSize;
@@ -1402,10 +1600,10 @@ bool InnoSetupInstallerHandler::ParseRealInnoSetup(UInt64 /*signatureOffset*/)
 		}
 
 		info.hasChunkData = true;
-		info.chunkFileOffset = mapEntryChunkFileOffset.count(nLocIdx) ? mapEntryChunkFileOffset[nLocIdx] : 0;
-		info.chunkStreamCompressedSize =
-			(mapEntryChunkCompressedSize.count(nLocIdx) ? mapEntryChunkCompressedSize[nLocIdx] : 0) + 4;
+		info.chunkFileOffset = nDataStreamOffset + dataEntry.startOffset;
+		info.chunkStreamCompressedSize = dataEntry.chunkCompressedSize + 4;
 		info.chunkSubOffset = dataEntry.chunkSubOffset;
+		info.callOptimized = dataEntry.callOptimized;
 
 		items.push_back(std::move(info));
 	}
@@ -1579,6 +1777,27 @@ const std::vector<uint8_t>* InnoSetupInstallerHandler::GetFileData(size_t index)
 	}
 
 	info.decompressedData.assign(baChunk.begin() + nSubOffset, baChunk.begin() + nSubOffset + nSize);
+	if (info.callOptimized) {
+		std::vector<uint8_t>& d = info.decompressedData;
+		for (size_t base = 0; base < d.size(); base += 0x10000) {
+			size_t size = std::min<size_t>(0x10000, d.size() - base);
+			for (size_t i = 0; i + 4 < size; ) {
+				uint8_t* p = d.data() + base + i;
+				if (p[0] != 0xE8 && p[0] != 0xE9) { i++; continue; }
+				if (p[4] == 0x00 || p[4] == 0xFF) {
+					uint32_t addr = (uint32_t)(base + i + 5) & 0xFFFFFF;
+					uint32_t rel = p[1] | (p[2] << 8) | (p[3] << 16);
+					rel -= addr;
+					if (rel & 0x800000) p[4] = (uint8_t)~p[4];
+					p[1] = (uint8_t)rel;
+					p[2] = (uint8_t)(rel >> 8);
+					p[3] = (uint8_t)(rel >> 16);
+				}
+				i += 5;
+			}
+		}
+	}
+
 	return &info.decompressedData;
 }
 
@@ -1589,15 +1808,15 @@ HRESULT InnoSetupInstallerHandler::Open(IInStream* stream, const UInt64* /*maxCh
 	m_stream = stream;
 	m_fileSize = 0;
 
-	DbgLog("[InnoSetup] InnoSetupInstallerHandler::Open CALLED, calling Analyse()...\n");
+	logDebug("[InnoSetup] InnoSetupInstallerHandler::Open CALLED, calling Analyse()...\n");
 
 	InternalInfo info = Analyse();
 
-	DbgLog("[InnoSetup] Analyse() returned isValid=%d signatureOffset=0x%llX version='%s'\n",
+	logDebug("[InnoSetup] Analyse() returned isValid=%d signatureOffset=0x%llX version='%s'\n",
 		info.isValid, (unsigned long long)info.signatureOffset, info.version.c_str());
 
 	if (!info.isValid) {
-		DbgLog("[InnoSetup] Analyse() FAILED -- returning S_FALSE from Open()\n");
+		logDebug("[InnoSetup] Analyse() FAILED -- returning S_FALSE from Open()\n");
 		Close();
 		return S_FALSE;
 	}

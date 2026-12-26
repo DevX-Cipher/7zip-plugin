@@ -1,6 +1,6 @@
 ClickTeamHandlerX64|1.0.1|Open ClickTeam installers
 Exfat|1.0.0|Open exFAT disk images
-InnoSetupX64|1.0.2|Open Inno Setup installers
+InnoSetupX64|1.0.3|Open Inno Setup installers
 InstallShield|1.0.1|Open InstallShield packages
 PakX64|1.0.0|Open PAK archives
 PSX|1.0.1|Open PlayStation files
