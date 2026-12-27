@@ -15,3 +15,4 @@ Install4jX64|1.0.0|Open install4j installers
 XnbHandlerX64|1.0.0|Open XNA/MonoGame XNB files
 AsuraHandlerX64|1.0.0|Open asr files for games 
 BitRockInstallerX64|1.0.0|Open BitRock Installer
+GodotHandlerX64|1.0.0|Open pck files 
