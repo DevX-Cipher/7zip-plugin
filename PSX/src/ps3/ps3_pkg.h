@@ -9,9 +9,6 @@
 #include "common/sha.h"
 #include "common/sfo.h"
 
-// ---------------------------------------------------------------------
-// PS3 PKG constants
-// ---------------------------------------------------------------------
 #define PKG_MAGIC_PS3 0x7F504B47
 #define PS3_SELF      0x53434500
 
@@ -26,9 +23,6 @@ enum PKG_ENTRY_TYPE {
   ENTRY_TYPE_FOLDER = 0x5,
 };
 
-// ---------------------------------------------------------------------
-// PS3 PKG header (packed)
-// ---------------------------------------------------------------------
 #pragma pack(push, 1)
 struct PKG_HEADER_PS3 {
   uint32_t magic;                // 0x00
@@ -62,9 +56,6 @@ static inline uint32_t SwapEndian32(uint32_t v) { return _byteswap_ulong(v); }
 static inline uint64_t SwapEndian64(uint64_t v) { return _byteswap_uint64(v); }
 static inline uint16_t SwapEndian16(uint16_t v) { return _byteswap_ushort(v); }
 
-// ---------------------------------------------------------------------
-// PS3 PKG Handler Class - WITH TYPE 0x0001 DETECTION
-// ---------------------------------------------------------------------
 class PS3PKGHandler {
 private:
   PKG_HEADER_PS3 header = {};
@@ -94,7 +85,6 @@ private:
     return S_OK;
   }
 
-  // Pass the flag to crypto module
   void DecryptData(uint8_t* data, size_t size, uint64_t relativeOffset) {
     if (!isEncrypted || size == 0) return;
 
@@ -201,15 +191,12 @@ public:
     if (read != 0x30) return E_FAIL;
     header.content_id[0x2F] = '\0';
 
-    // Read digest (QA digest at 0x60)
     RINOK(stream->Read(header.digest, 0x10, &read));
     if (read != 0x10) return E_FAIL;
 
-    // Read pkg_data_riv (at 0x70)
     RINOK(stream->Read(header.pkg_data_riv, 0x10, &read));
     if (read != 0x10) return E_FAIL;
 
-    // Simple check: if type is 1, 0x8001, 0x8002, or 0x80000001/2, it's encrypted
     isEncrypted = (header.pkg_type == 1 ||
       header.pkg_type == 0x8001 ||
       header.pkg_type == 0x8002 ||
@@ -546,7 +533,6 @@ public:
 
   HRESULT writePKG(ISequentialOutStream* outStream, IArchiveUpdateCallback* callback, const std::string& contentID, const std::string& sfoPath = "", bool isRetail = false)
   {
-    // DIAGNOSTIC: Print file structure BEFORE writing
     logDebug(L"\n========================================");
     logDebug(L"PKG FILE STRUCTURE BEFORE WRITING:");
     logDebug(L"========================================");

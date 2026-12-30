@@ -510,7 +510,7 @@ HRESULT PSXHandler::ExtractFile(size_t index, ISequentialOutStream* outStream, I
     ps4Item.fileTime3 = item.fileTime3;
 	
 
-    hr = ps4Handler.ExtractFileData(m_stream, ps4Item);
+    hr = ps4Handler.ExtractFileToStream(m_stream, ps4Item, outStream);
     break;
   }
 

@@ -69,6 +69,11 @@ namespace Ps4 {
       ULONG done = 0;
       PS4_NT(BCryptEncrypt(k, data, (ULONG)n, nullptr, iv ? v : nullptr, iv ? 16 : 0, data, (ULONG)n, &done, 0));
     }
+
+    void decrypt(uint8_t* data, size_t n) {   
+      ULONG done = 0;
+      PS4_NT(BCryptDecrypt(k, data, (ULONG)n, nullptr, nullptr, 0, data, (ULONG)n, &done, 0));
+    }
   };
 
   inline Bytes RsaKeyBlob(const uint8_t* mod, const uint8_t* p, const uint8_t* q) {
@@ -227,6 +232,7 @@ namespace Ps4 {
       for (int i = 0; i < 12; i++) PutBE(src + 4 * i, mt.next(), 4);
       for (uint8_t r : Hash(src, 48)) { if (k >= 223) break; if (r) in[k++] = r; }
     }
+    return RsaRaw(mod, in);
     return RsaRaw(mod, in);
   }
 }

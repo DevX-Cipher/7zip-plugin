@@ -6,11 +6,9 @@
 #include <string>
 
 #include "ps4_pkg_writer.h"
+#include "ps4_pfs.h"
 
-// ---------------------------------------------------------------------
-// PS4 PKG constants
-// ---------------------------------------------------------------------
-#define PKG_MAGIC_PS4 0x7F434E54  // PS4 PKG 
+#define PKG_MAGIC_PS4 0x7F434E54  
 
 enum PS4_PKG_ENTRY_TYPES {
   PS4_PKG_ENTRY_TYPE_DIGEST_TABLE = 0x0001,
@@ -24,9 +22,6 @@ enum PS4_PKG_ENTRY_TYPES {
   PS4_PKG_ENTRY_TYPE_FILE2 = 0x1200
 };
 
-// ---------------------------------------------------------------------
-// PS4 PKG header (packed)
-// ---------------------------------------------------------------------
 #pragma pack(push, 1)
 struct PKG_HEADER_PS4 {
   uint32_t magic;                          // 0x00
@@ -93,9 +88,6 @@ struct PKG_TABLE_ENTRY_PS4 {
 };
 #pragma pack(pop)
 
-// ---------------------------------------------------------------------
-// PS4 PKG Handler Class
-// ---------------------------------------------------------------------
 class PS4PKGHandler {
 private:
   PKG_HEADER_PS4 header = {};
@@ -107,14 +99,13 @@ private:
 
   const char* GetEntryName(uint32_t type) {
     switch (type) {
-    case 0x0001: return "digest_table.bin";
-    case 0x0010: return "entry_keys.bin";
-    case 0x0020: return "image_key.bin";
-    case 0x0080: return "general_digests.bin";
-    case 0x0100: return "metas.bin";
-    case 0x0200: return "entry_names.bin";
     case 0x0400: return "license.dat";
     case 0x0401: return "license.info";
+    case 0x0402: return "nptitle.dat";
+    case 0x0403: return "npbind.dat";
+    case 0x0404: return "selfinfo.dat";
+    case 0x0406: return "imageinfo.dat";
+    case 0x0409: return "psreserved.dat";
     case 0x1000: return "param.sfo";
     case 0x1001: return "playgo-chunk.dat";
     case 0x1002: return "playgo-chunk.sha";
@@ -123,10 +114,17 @@ private:
     case 0x1005: return "pronunciation.sig";
     case 0x1006: return "pic1.png";
     case 0x1008: return "app/playgo-chunk.dat";
+    case 0x1009: return "app/playgo-chunk.sha";
+    case 0x100A: return "app/playgo-manifest.xml";
+    case 0x100B: return "shareparam.json";
     case 0x1200: return "icon0.png";
     case 0x1220: return "pic0.png";
     case 0x1240: return "snd0.at9";
     case 0x1260: return "changeinfo/changeinfo.xml";
+    case 0x1280: return "icon0.dds";
+    case 0x12A0: return "pic0.dds";
+    case 0x12C0: return "pic1.dds";
+    case 0x1400: return "trophy/trophy00.trp";
     default: return nullptr;
     }
   }
@@ -140,222 +138,170 @@ public:
     std::string path;
     std::vector<uint8_t> fileData;
     bool      isFolder = false;
+    bool      encrypted = false;
+    uint8_t   dataKey[16] = {};
+    uint8_t   tweakKey[16] = {};
+    PS4Pfs::Reader read;
+    std::shared_ptr<PS4Pfs::Source> source;
     int64_t   fileTime1 = 0;
     int64_t   fileTime2 = 0;
     int64_t   fileTime3 = 0;
   };
 
   HRESULT ParseHeader(IInStream* stream) {
+    static_assert(sizeof(PKG_HEADER_PS4) == 0x180, "bad header layout");
+    static_assert(sizeof(PKG_CONTENT_HEADER_PS4) == 0x80, "bad content header layout");
+
     RINOK(stream->Seek(0, STREAM_SEEK_SET, nullptr));
+    RINOK(ReadStream_FAIL(stream, &header, sizeof(header)));
+    if (SwapEndian32(header.magic) != PKG_MAGIC_PS4) return E_FAIL;
 
-    UInt32 read = 0;
-
-    // Read main header (0x180 bytes)
-    RINOK(stream->Read(&header.magic, 4, &read));
-    header.magic = SwapEndian32(header.magic);
-    if (header.magic != PKG_MAGIC_PS4) return E_FAIL;
-
-    RINOK(stream->Read(&header.type, 4, &read));
-    header.type = SwapEndian32(header.type);
-
-    RINOK(stream->Read(&header.unk_0x08, 4, &read));
-    header.unk_0x08 = SwapEndian32(header.unk_0x08);
-
-    RINOK(stream->Read(&header.unk_0x0C, 4, &read));
-    header.unk_0x0C = SwapEndian32(header.unk_0x0C);
-
-    RINOK(stream->Read(&header.unk1_entries_num, 2, &read));
-    header.unk1_entries_num = SwapEndian16(header.unk1_entries_num);
-
-    RINOK(stream->Read(&header.table_entries_num, 2, &read));
-    header.table_entries_num = SwapEndian16(header.table_entries_num);
-
-    RINOK(stream->Read(&header.system_entries_num, 2, &read));
-    header.system_entries_num = SwapEndian16(header.system_entries_num);
-
-    RINOK(stream->Read(&header.unk2_entries_num, 2, &read));
-    header.unk2_entries_num = SwapEndian16(header.unk2_entries_num);
-
-    RINOK(stream->Read(&header.file_table_offset, 4, &read));
-    header.file_table_offset = SwapEndian32(header.file_table_offset);
-
-    RINOK(stream->Read(&header.main_entries_data_size, 4, &read));
-    header.main_entries_data_size = SwapEndian32(header.main_entries_data_size);
-
-    RINOK(stream->Read(&header.unk_0x20, 4, &read));
-    header.unk_0x20 = SwapEndian32(header.unk_0x20);
-
-    RINOK(stream->Read(&header.body_offset, 4, &read));
-    header.body_offset = SwapEndian32(header.body_offset);
-
-    RINOK(stream->Read(&header.unk_0x28, 4, &read));
-    header.unk_0x28 = SwapEndian32(header.unk_0x28);
-
-    RINOK(stream->Read(&header.body_size, 4, &read));
-    header.body_size = SwapEndian32(header.body_size);
-
-    RINOK(stream->Read(header.unk_0x30, 0x10, nullptr));
-    RINOK(stream->Read(header.content_id, 0x30, nullptr));
-    header.content_id[0x2F] = '\0';
-
-    RINOK(stream->Read(&header.unk_0x70, 4, &read));
-    header.unk_0x70 = SwapEndian32(header.unk_0x70);
-
-    RINOK(stream->Read(&header.unk_0x74, 4, &read));
-    header.unk_0x74 = SwapEndian32(header.unk_0x74);
-
-    RINOK(stream->Read(&header.unk_0x78, 4, &read));
-    header.unk_0x78 = SwapEndian32(header.unk_0x78);
-
-    RINOK(stream->Read(&header.unk_0x7C, 4, &read));
-    header.unk_0x7C = SwapEndian32(header.unk_0x7C);
-
-    RINOK(stream->Read(&header.date, 4, &read));
-    header.date = SwapEndian32(header.date);
-
-    RINOK(stream->Read(&header.time, 4, &read));
-    header.time = SwapEndian32(header.time);
-
-    RINOK(stream->Read(&header.unk_0x88, 4, &read));
-    header.unk_0x88 = SwapEndian32(header.unk_0x88);
-
-    RINOK(stream->Read(&header.unk_0x8C, 4, &read));
-    header.unk_0x8C = SwapEndian32(header.unk_0x8C);
-
-    RINOK(stream->Read(header.unk_0x90, 0x70, nullptr));
-    RINOK(stream->Read(header.main_entries1_digest, 0x20, nullptr));
-    RINOK(stream->Read(header.main_entries2_digest, 0x20, nullptr));
-    RINOK(stream->Read(header.digest_table_digest, 0x20, nullptr));
-    RINOK(stream->Read(header.body_digest, 0x20, nullptr));
-
-    // Read content header at 0x400
     RINOK(stream->Seek(0x400, STREAM_SEEK_SET, nullptr));
+    RINOK(ReadStream_FAIL(stream, &contentHeader, sizeof(contentHeader)));
 
-    RINOK(stream->Read(&contentHeader.unk_0x400, 4, &read));
-    contentHeader.unk_0x400 = SwapEndian32(contentHeader.unk_0x400);
+    for (uint16_t* v : { &header.unk1_entries_num, &header.table_entries_num,
+                         &header.system_entries_num, &header.unk2_entries_num })
+      *v = SwapEndian16(*v);
 
-    RINOK(stream->Read(&contentHeader.unk_0x404, 4, &read));
-    contentHeader.unk_0x404 = SwapEndian32(contentHeader.unk_0x404);
+    for (uint32_t* v : {
+        &header.magic, &header.type, &header.unk_0x08, &header.unk_0x0C,
+        &header.file_table_offset, &header.main_entries_data_size,
+        &header.unk_0x20, &header.body_offset, &header.unk_0x28, &header.body_size,
+        &header.unk_0x70, &header.unk_0x74, &header.unk_0x78, &header.unk_0x7C,
+        &header.date, &header.time, &header.unk_0x88, &header.unk_0x8C,
+        &contentHeader.unk_0x400, &contentHeader.unk_0x404, &contentHeader.unk_0x408,
+        &contentHeader.unk_0x40C, &contentHeader.unk_0x410, &contentHeader.content_offset,
+        &contentHeader.unk_0x418, &contentHeader.content_size, &contentHeader.unk_0x420,
+        &contentHeader.unk_0x424, &contentHeader.unk_0x428, &contentHeader.unk_0x42C,
+        &contentHeader.unk_0x430, &contentHeader.unk_0x434, &contentHeader.unk_0x438,
+        &contentHeader.unk_0x43C })
+        *v = SwapEndian32(*v);
 
-    RINOK(stream->Read(&contentHeader.unk_0x408, 4, &read));
-    contentHeader.unk_0x408 = SwapEndian32(contentHeader.unk_0x408);
-
-    RINOK(stream->Read(&contentHeader.unk_0x40C, 4, &read));
-    contentHeader.unk_0x40C = SwapEndian32(contentHeader.unk_0x40C);
-
-    RINOK(stream->Read(&contentHeader.unk_0x410, 4, &read));
-    contentHeader.unk_0x410 = SwapEndian32(contentHeader.unk_0x410);
-
-    RINOK(stream->Read(&contentHeader.content_offset, 4, &read));
-    contentHeader.content_offset = SwapEndian32(contentHeader.content_offset);
-
-    RINOK(stream->Read(&contentHeader.unk_0x418, 4, &read));
-    contentHeader.unk_0x418 = SwapEndian32(contentHeader.unk_0x418);
-
-    RINOK(stream->Read(&contentHeader.content_size, 4, &read));
-    contentHeader.content_size = SwapEndian32(contentHeader.content_size);
-
-    RINOK(stream->Seek(0x440, STREAM_SEEK_SET, nullptr));
-    RINOK(stream->Read(contentHeader.content_digest, 0x20, nullptr));
-    RINOK(stream->Read(contentHeader.content_one_block_digest, 0x20, nullptr));
-
+    header.content_id[0x2F] = '\0';
     return S_OK;
   }
 
   HRESULT ParseFileTable(IInStream* stream, std::vector<FileInfo>& items) {
-    // Read table entries
     RINOK(stream->Seek(header.file_table_offset, STREAM_SEEK_SET, nullptr));
-
     std::vector<PKG_TABLE_ENTRY_PS4> entries(header.table_entries_num);
-    std::vector<std::string> nameTable;
-
-    // Read all entries
-    for (uint16_t i = 0; i < header.table_entries_num; i++) {
+    for (auto& e : entries) {
       UInt32 read = 0;
-      RINOK(stream->Read(&entries[i].type, 4, &read));
-      entries[i].type = SwapEndian32(entries[i].type);
-
-      RINOK(stream->Read(&entries[i].unk1, 4, &read));
-      entries[i].unk1 = SwapEndian32(entries[i].unk1);
-
-      RINOK(stream->Read(&entries[i].flags1, 4, &read));
-      entries[i].flags1 = SwapEndian32(entries[i].flags1);
-
-      RINOK(stream->Read(&entries[i].flags2, 4, &read));
-      entries[i].flags2 = SwapEndian32(entries[i].flags2);
-
-      RINOK(stream->Read(&entries[i].offset, 4, &read));
-      entries[i].offset = SwapEndian32(entries[i].offset);
-
-      RINOK(stream->Read(&entries[i].size, 4, &read));
-      entries[i].size = SwapEndian32(entries[i].size);
-
-      RINOK(stream->Read(&entries[i].unk2, 4, &read));
-      entries[i].unk2 = SwapEndian32(entries[i].unk2);
-
-      RINOK(stream->Read(&entries[i].unk3, 4, &read));
-      entries[i].unk3 = SwapEndian32(entries[i].unk3);
+      RINOK(stream->Read(&e, sizeof(e), &read));
+      if (read != sizeof(e)) return E_FAIL;
+      e.type = SwapEndian32(e.type);
+      e.unk1 = SwapEndian32(e.unk1);   
+      e.flags1 = SwapEndian32(e.flags1);
+      e.offset = SwapEndian32(e.offset);
+      e.size = SwapEndian32(e.size);
     }
 
-    // Find and parse name table
-    for (uint16_t i = 0; i < header.table_entries_num; i++) {
-      if (entries[i].type == PS4_PKG_ENTRY_TYPE_NAME_TABLE) {
-        RINOK(stream->Seek(entries[i].offset + 1, STREAM_SEEK_SET, nullptr));
+    std::vector<char> names;
+    for (const auto& e : entries) {
+      if (e.type != PS4_PKG_ENTRY_TYPE_NAME_TABLE) continue;
+      if (e.size > 0x100000) return E_FAIL;
+      names.resize(e.size);
+      UInt32 read = 0;
+      RINOK(stream->Seek(e.offset, STREAM_SEEK_SET, nullptr));
+      RINOK(stream->Read(names.data(), e.size, &read));
+      if (read != e.size) return E_FAIL;
+      break;
+    }
 
-        std::vector<uint8_t> nameData(entries[i].size);
-        UInt32 read = 0;
-        RINOK(stream->Read(nameData.data(), entries[i].size, &read));
+    std::string id(reinterpret_cast<const char*>(header.content_id));
+    std::string root = id.size() >= 16 ? id.substr(7, 9) : "PS4_PKG";
+    if (root.find_first_of("./\\") != std::string::npos) root = "PS4_PKG";
+    root += "/";
 
-        // Parse null-terminated strings
-        size_t pos = 0;
-        while (pos < nameData.size()) {
-          const char* str = reinterpret_cast<const char*>(nameData.data() + pos);
-          size_t len = strnlen(str, nameData.size() - pos);
-          if (len == 0) break;
-          nameTable.push_back(std::string(str, len));
-          pos += len + 1;
-        }
-        break;
+    for (const auto& e : entries) {
+      if (e.type < 0x400) continue;   
+      std::string name;
+      if (e.unk1 != 0 && e.unk1 < names.size())
+        name.assign(&names[e.unk1], strnlen(&names[e.unk1], names.size() - e.unk1));
+      if (name.empty()) {
+        const char* known = GetEntryName(e.type);
+        name = known ? known : "unknown_" + std::to_string(e.type) + ".bin";
       }
-    }
+      std::replace(name.begin(), name.end(), '\\', '/');
+      if (name.find("..") != std::string::npos)
+        name = "unsafe_" + std::to_string(e.type) + ".bin";
 
-    // Create file entries
-    int fileIndex = 0;
-    int unknownCount = 0;
+      wchar_t line[160];
+      swprintf_s(line, L"PS4 entry id=0x%04X nameOff=0x%X flags=0x%08X off=0x%X size=%u name=",
+        e.type, e.unk1, e.flags1, e.offset, e.size);
+      logDebug(line + std::wstring(name.begin(), name.end()));
 
-    for (uint16_t i = 0; i < header.table_entries_num; i++) {
       FileInfo fi;
-      fi.offset = entries[i].offset;
-      fi.size = entries[i].size;
-      fi.type = entries[i].type;
-      fi.flags = entries[i].flags1;
-      fi.isFolder = false;
-
-      // Check if this is a file entry
-      bool isFile = ((entries[i].type & PS4_PKG_ENTRY_TYPE_FILE1) == PS4_PKG_ENTRY_TYPE_FILE1) ||
-        ((entries[i].type & PS4_PKG_ENTRY_TYPE_FILE2) == PS4_PKG_ENTRY_TYPE_FILE2);
-
-      // Get name
-      const char* predefinedName = GetEntryName(entries[i].type);
-      if (predefinedName != nullptr) {
-        fi.path = predefinedName;
-      }
-      else if (isFile && fileIndex < nameTable.size()) {
-        fi.path = nameTable[fileIndex];
-      }
-      else {
-        fi.path = "unknown_entry_0x" + std::to_string(entries[i].type) + "_" +
-          std::to_string(unknownCount++) + ".bin";
-      }
-
-      if (isFile) fileIndex++;
-
-      // Normalize path
-      std::replace(fi.path.begin(), fi.path.end(), '\\', '/');
-
+      fi.offset = e.offset;
+      fi.size = e.size;
+      fi.type = e.type;
+      fi.flags = e.flags1;
+      fi.path = root + "sce_sys/" + name;
       items.push_back(std::move(fi));
     }
 
+    uint64_t pfs[2] = {};   
+    UInt32 read = 0;
+    RINOK(stream->Seek(0x410, STREAM_SEEK_SET, nullptr));
+    RINOK(stream->Read(pfs, sizeof(pfs), &read));
+    if (read == sizeof(pfs) && pfs[1] != 0) {
+      FileInfo fi;
+      fi.offset = SwapEndian64(pfs[0]);
+      fi.size = SwapEndian64(pfs[1]);
+      fi.path = root + "pfs_image.dat";
+      items.push_back(std::move(fi));
+      const uint64_t start = SwapEndian64(pfs[0]);
+      uint8_t h[0x380] = {};
+      UInt32 got = 0;
+      RINOK(stream->Seek(start, STREAM_SEEK_SET, nullptr));
+      RINOK(stream->Read(h, sizeof(h), &got));
+
+      wchar_t msg[160];
+      swprintf_s(msg, L"PFS offset=0x%llX size=0x%llX", start, SwapEndian64(pfs[1]));
+      logDebug(msg);
+
+      std::wstring hex = L"PFS header:";
+      for (UInt32 i = 0; i < got && i < 0x40; i++) {
+        swprintf_s(msg, L" %02X", h[i]);
+        hex += msg;
+      }
+      logDebug(hex);
+
+      if (got == sizeof(h) && (h[0x1C] & 4)) {
+        FileInfo& p = items.back();
+        bool newCrypt = (contentHeader.unk_0x408 & 0x20000000) != 0;
+        p.encrypted = DerivePfsKeys((const char*)header.content_id,
+          "00000000000000000000000000000000",
+          h + 0x370, newCrypt, p.dataKey, p.tweakKey);
+      }
+      try {
+        const FileInfo img = items.back();
+        auto src = std::make_shared<PS4Pfs::Source>();
+        src->stream = stream;
+        auto files = PS4Pfs::ListGameFiles(PS4Pfs::OuterImage(
+          src, img.offset, img.size, img.encrypted, img.dataKey, img.tweakKey));
+
+        items.pop_back();
+        std::set<std::string> have;
+        for (const auto& it : items) have.insert(it.path);
+        for (const auto& f : files) {
+          FileInfo g;
+          g.path = root + f.path;
+          if (have.count(g.path)) continue;
+          g.size = f.size;
+          g.isFolder = f.dir;
+          g.read = f.read;
+          g.source = src;
+          items.push_back(std::move(g));
+        }
+      }
+      catch (const std::exception& ex) {
+        std::string m = ex.what();
+        logDebug(L"PFS list failed: " + std::wstring(m.begin(), m.end()));
+      }
+   
+    }
+    for (const auto& it : items)
+      logDebug(L"ITEM " + std::wstring(it.path.begin(), it.path.end()));
     return S_OK;
   }
 
@@ -363,11 +309,58 @@ public:
     if (fi.isFolder || fi.size == 0) return S_OK;
 
     fi.fileData.resize(fi.size);
+    if (fi.read) {
+      fi.source->stream = stream;
+      try { fi.read(0, fi.fileData.data(), fi.fileData.size()); }
+      catch (const std::exception&) { return E_FAIL; }
+      return S_OK;
+    }
     UInt32 read = 0;
     RINOK(stream->Seek(fi.offset, STREAM_SEEK_SET, nullptr));
     RINOK(stream->Read(fi.fileData.data(), static_cast<UInt32>(fi.size), &read));
     if (read != fi.size) return E_FAIL;
 
+    return S_OK;
+  }
+
+  HRESULT ExtractFileToStream(IInStream* stream, const FileInfo& fi, ISequentialOutStream* out) {
+    if (fi.read) {
+      fi.source->stream = stream;
+      std::vector<uint8_t> b(1 << 20);
+      try {
+        for (uint64_t at = 0; at < fi.size;) {
+          size_t c = static_cast<size_t>(fi.size - at < b.size() ? fi.size - at : b.size());
+          fi.read(at, b.data(), c);
+          RINOK(WriteStream(out, b.data(), c));
+          at += c;
+        }
+      }
+      catch (const std::exception&) { return E_FAIL; }
+      return S_OK;
+    }
+
+    XtsDecryptor xts;
+    if (fi.encrypted && !xts.Init(fi.dataKey, fi.tweakKey)) return E_FAIL;
+
+    RINOK(stream->Seek(fi.offset, STREAM_SEEK_SET, nullptr));
+    std::vector<uint8_t> buf(1 << 20);
+    for (uint64_t left = fi.size; left > 0;) {
+      size_t want = static_cast<size_t>(left < buf.size() ? left : buf.size());
+      size_t got = want;
+      RINOK(ReadStream(stream, buf.data(), &got));   
+      if (got != want) return E_FAIL;
+
+      if (fi.encrypted) {
+        const uint64_t pos = fi.size - left;
+        for (size_t i = 0; i + 0x1000 <= got; i += 0x1000) {
+          const uint64_t sector = (pos + i) / 0x1000;
+          if (sector >= 16 && !xts.DecryptSector(buf.data() + i, sector)) return E_FAIL;
+        }
+      }
+
+      RINOK(WriteStream(out, buf.data(), got));
+      left -= got;
+    }
     return S_OK;
   }
 

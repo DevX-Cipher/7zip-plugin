@@ -780,6 +780,9 @@ namespace NArchive {
 
 			logDebug(L"UpdateItems: Target format = " + std::to_wstring((int)targetFormat));
 
+			if (targetFormat == PKG_FORMAT_PS4 && !items.empty())
+				return E_NOTIMPL;   // can't rebuild until game files can be read back
+
 			if (targetFormat == PKG_FORMAT_PSVITA) {
 				logDebug(L"UpdateItems: PS Vita PKG writing not supported");
 				return E_NOTIMPL;
@@ -1047,7 +1050,6 @@ namespace NArchive {
 
 			logDebug(L"UpdateItems: Item list built with " + std::to_wstring(itemList.size()) + L" items");
 
-			// Write PKG based on format
 			if (targetFormat == PKG_FORMAT_PS3) {
 				logDebug(L"UpdateItems: Creating PS3 PKG...");
 
