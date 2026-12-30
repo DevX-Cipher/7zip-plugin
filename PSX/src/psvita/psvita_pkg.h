@@ -6,8 +6,8 @@
 #include <cstdio>
 #include <algorithm>
 #include <string>
-#include "PS3_PKG_Crypto.h"
-#include "log.h"
+#include "ps3/PS3_PKG_Crypto.h"
+#include "common/log.h"
 
 #define PKG_MAGIC_VITA      0x7F504B47
 #define PKG_EXT_MAGIC_VITA  0x7F657874

@@ -325,8 +325,6 @@ private:
   uint32_t SwapEndian32(uint32_t v) { return _byteswap_ulong(v); }
   uint16_t SwapEndian16(uint16_t v) { return _byteswap_ushort(v); }
 
-  // RSA 2048 Decrypt using Windows BCrypt API
-// FIXED RSA2048Decrypt with proper BCrypt key blob layout
   std::vector<uint8_t> RSA2048Decrypt(const uint8_t* ciphertext, size_t len) {
     BCRYPT_ALG_HANDLE hAlg = NULL;
     BCRYPT_KEY_HANDLE hKey = NULL;
@@ -345,9 +343,6 @@ private:
     }
 
     logDebug(L"RSA2048Decrypt: Algorithm provider opened");
-
-    // CRITICAL FIX: BCrypt expects this specific layout:
-    // BCRYPT_RSAKEY_BLOB | PublicExponent | Modulus | Prime1 | Prime2 | Exponent1 | Exponent2 | Coefficient | PrivateExponent
 
     DWORD blobSize = sizeof(BCRYPT_RSAKEY_BLOB) +
       keyset.PublicExponent.size() +   // e
@@ -384,7 +379,6 @@ private:
     memcpy(pBlob, keyset.Prime2.data(), keyset.Prime2.size());
     pBlob += keyset.Prime2.size();
 
-    // ADDED: These were missing!
     memcpy(pBlob, keyset.Exponent1.data(), keyset.Exponent1.size());
     pBlob += keyset.Exponent1.size();
 
@@ -413,7 +407,6 @@ private:
 
     logDebug(L"RSA2048Decrypt: Key imported successfully");
 
-    // Decrypt - RSA 2048 outputs 256 bytes
     ULONG decryptedSize = 0;
     result.resize(256);
 

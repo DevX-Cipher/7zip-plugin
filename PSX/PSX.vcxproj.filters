@@ -1,5 +1,5 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
-<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" ToolsVersion="4.0">
   <ItemGroup>
     <Filter Include="Source Files">
       <UniqueIdentifier>{4FC737F1-C7A5-4376-A066-2A32D752A2FF}</UniqueIdentifier>
@@ -15,43 +15,34 @@
     <Filter Include="Header Files\7zip-extension-src">
       <UniqueIdentifier>{F8231A20-9D8C-4A12-82F8-5DE9C7AB1340}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Header Files\common">
+      <UniqueIdentifier>{EF69A25C-780D-5D3D-ABC7-560A539121F1}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Header Files\PS3">
+      <UniqueIdentifier>{F9848A65-2462-5141-99D1-D6935EC0CC98}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Header Files\PS4">
+      <UniqueIdentifier>{1A9FC70E-577F-5A37-A95C-89E57E22CCC1}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Header Files\PS5">
+      <UniqueIdentifier>{B0FDF28A-6B45-589C-9E65-93B81B5E566C}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Header Files\PSVita">
+      <UniqueIdentifier>{D68E59AD-2EB5-5564-BDFA-6BA13D58D201}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Resource Files">
       <UniqueIdentifier>{67DA6AB6-F800-4c08-8B7A-83BB121AAD01}</UniqueIdentifier>
       <Extensions>rc;ico;cur;bmp;dlg;rc2;rct;bin;rgs;gif;jpg;jpeg;jpe;resx;tiff;tif;png;wav;mfcribbon-ms</Extensions>
     </Filter>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="..\7zip-extension-src\src\StreamUtils.cpp">
-      <Filter>Source Files\7zip-extension-src</Filter>
-    </ClCompile>
-    <ClCompile Include="..\7zip-extension-src\src\MyString.cpp">
-      <Filter>Source Files\7zip-extension-src</Filter>
-    </ClCompile>
-    <ClCompile Include="..\7zip-extension-src\src\IntToString.cpp">
-      <Filter>Source Files\7zip-extension-src</Filter>
-    </ClCompile>
-    <ClCompile Include="..\7zip-extension-src\src\StringConvert.cpp">
-      <Filter>Source Files\7zip-extension-src</Filter>
-    </ClCompile>
-    <ClCompile Include="..\7zip-extension-src\src\ProgressUtils.cpp">
-      <Filter>Source Files\7zip-extension-src</Filter>
-    </ClCompile>
-    <ClCompile Include="..\7zip-extension-src\src\PropVariant.cpp">
-      <Filter>Source Files\7zip-extension-src</Filter>
-    </ClCompile>
-    <ClCompile Include="..\7zip-extension-src\src\CopyCoder.cpp">
-      <Filter>Source Files\7zip-extension-src</Filter>
-    </ClCompile>
     <ClCompile Include="..\7zip-extension-src\src\Alloc.c">
       <Filter>Source Files\7zip-extension-src</Filter>
     </ClCompile>
-    <ClCompile Include="..\7zip-extension-src\src\LimitedStreams.cpp">
-      <Filter>Source Files\7zip-extension-src</Filter>
-    </ClCompile>
-    <ClCompile Include="..\7zip-extension-src\src\PropId.cpp">
-      <Filter>Source Files\7zip-extension-src</Filter>
-    </ClCompile>
     <ClCompile Include="..\7zip-extension-src\src\ArchiveExports.cpp">
+      <Filter>Source Files\7zip-extension-src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\7zip-extension-src\src\CopyCoder.cpp">
       <Filter>Source Files\7zip-extension-src</Filter>
     </ClCompile>
     <ClCompile Include="..\7zip-extension-src\src\DllExports2.cpp">
@@ -60,9 +51,87 @@
     <ClCompile Include="src\PSX.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="..\7zip-extension-src\src\IntToString.cpp">
+      <Filter>Source Files\7zip-extension-src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\7zip-extension-src\src\LimitedStreams.cpp">
+      <Filter>Source Files\7zip-extension-src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\7zip-extension-src\src\MyString.cpp">
+      <Filter>Source Files\7zip-extension-src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\7zip-extension-src\src\ProgressUtils.cpp">
+      <Filter>Source Files\7zip-extension-src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\7zip-extension-src\src\PropId.cpp">
+      <Filter>Source Files\7zip-extension-src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\7zip-extension-src\src\PropVariant.cpp">
+      <Filter>Source Files\7zip-extension-src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\7zip-extension-src\src\StreamUtils.cpp">
+      <Filter>Source Files\7zip-extension-src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\7zip-extension-src\src\StringConvert.cpp">
+      <Filter>Source Files\7zip-extension-src</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="..\7zip-extension-src\include\StreamUtils.h">
+    <ClInclude Include="src\PSX.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\common\buffer.h">
+      <Filter>Header Files\common</Filter>
+    </ClInclude>
+    <ClInclude Include="src\common\log.h">
+      <Filter>Header Files\common</Filter>
+    </ClInclude>
+    <ClInclude Include="src\common\psx_pup.h">
+      <Filter>Header Files\common</Filter>
+    </ClInclude>
+    <ClInclude Include="src\common\sfo.h">
+      <Filter>Header Files\common</Filter>
+    </ClInclude>
+    <ClInclude Include="src\common\sha.h">
+      <Filter>Header Files\common</Filter>
+    </ClInclude>
+    <ClInclude Include="src\common\zlib_decoder.h">
+      <Filter>Header Files\common</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ps3\ps3_pkg.h">
+      <Filter>Header Files\PS3</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ps3\ps3_pkg_crypto.h">
+      <Filter>Header Files\PS3</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ps3\ps3iso.h">
+      <Filter>Header Files\PS3</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ps4\ps4_pkg.h">
+      <Filter>Header Files\PS4</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ps4\ps4_crypto.h">
+      <Filter>Header Files\PS4</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ps4\ps4_keys.h">
+      <Filter>Header Files\PS4</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ps4\ps4_pfs.h">
+      <Filter>Header Files\PS4</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ps4\ps4_pkg_builder.h">
+      <Filter>Header Files\PS4</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ps4\ps4_pkg_writer.h">
+      <Filter>Header Files\PS4</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ps5\ps5_pkg.h">
+      <Filter>Header Files\PS5</Filter>
+    </ClInclude>
+    <ClInclude Include="src\psvita\psvita_pkg.h">
+      <Filter>Header Files\PSVita</Filter>
+    </ClInclude>
+    <ClInclude Include="..\7zip-extension-src\include\7zTypes.h">
       <Filter>Header Files\7zip-extension-src</Filter>
     </ClInclude>
     <ClInclude Include="..\7zip-extension-src\include\Alloc.h">
@@ -87,6 +156,9 @@
       <Filter>Header Files\7zip-extension-src</Filter>
     </ClInclude>
     <ClInclude Include="..\7zip-extension-src\include\IntToString.h">
+      <Filter>Header Files\7zip-extension-src</Filter>
+    </ClInclude>
+    <ClInclude Include="..\7zip-extension-src\include\IPassword.h">
       <Filter>Header Files\7zip-extension-src</Filter>
     </ClInclude>
     <ClInclude Include="..\7zip-extension-src\include\IProgress.h">
@@ -140,55 +212,10 @@
     <ClInclude Include="..\7zip-extension-src\include\RegisterCodec.h">
       <Filter>Header Files\7zip-extension-src</Filter>
     </ClInclude>
+    <ClInclude Include="..\7zip-extension-src\include\StreamUtils.h">
+      <Filter>Header Files\7zip-extension-src</Filter>
+    </ClInclude>
     <ClInclude Include="..\7zip-extension-src\include\StringConvert.h">
-      <Filter>Header Files\7zip-extension-src</Filter>
-    </ClInclude>
-    <ClInclude Include="..\7zip-extension-src\include\7zTypes.h">
-      <Filter>Header Files\7zip-extension-src</Filter>
-    </ClInclude>
-    <ClInclude Include="src\buffer.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="src\log.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="src\ps3_pkg.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-	<ClInclude Include="src\ps3iso.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="src\ps3_pkg_crypto.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="src\ps4_pkg.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="src\ps5_pkg.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="src\PSX.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="src\psx_pup.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="src\psvita_pkg.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="src\registerArch.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="src\sfo.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="src\sha.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="src\zlib_decoder.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="..\7zip-extension-src\include\IPassword.h">
       <Filter>Header Files\7zip-extension-src</Filter>
     </ClInclude>
   </ItemGroup>

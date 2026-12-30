@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <string>
 
+#include "ps4_pkg_writer.h"
+
 // ---------------------------------------------------------------------
 // PS4 PKG constants
 // ---------------------------------------------------------------------
@@ -371,97 +373,4 @@ public:
 
   const PKG_HEADER_PS4& GetHeader() const { return header; }
   const PKG_CONTENT_HEADER_PS4& GetContentHeader() const { return contentHeader; }
-};
-
-class PS4PKGWriter {
-public:
-  PS4PKGWriter() : m_totalDataSize(0) {}
-
-  struct FileEntry {
-    std::string path;
-    UInt64 size = 0;
-    CMyComPtr<IInStream> stream;
-    bool isFolder = false;
-    UInt32 flags = 0;
-    UInt32 type = 0;
-  };
-
-  HRESULT addItem(const std::string& path, UInt64 size, IInStream* stream,
-    bool isFolder, UInt32 flags, UInt32 type) {
-    FileEntry entry;
-    entry.path = path;
-    entry.size = size;
-    entry.stream = stream;
-    entry.isFolder = isFolder;
-    entry.flags = flags;
-    entry.type = type;
-
-    m_files.push_back(entry);
-
-    if (!isFolder) {
-      m_totalDataSize += size;
-    }
-
-    return S_OK;
-  }
-
-  HRESULT addItemWithBuffer(const std::string& path, UInt64 size,
-    std::vector<Byte>&& buffer, bool isFolder,
-    UInt32 flags, UInt32 type) {
-    m_ownedBuffers.push_back(std::move(buffer));
-    CMyComPtr<CLimitedCachedInStream> limitedStream = new CLimitedCachedInStream;
-    CMyComPtr<CEmptyInStream> dummyStream = new CEmptyInStream();
-    limitedStream->SetStream(dummyStream, 0);
-    auto& preload = limitedStream->Buffer;
-    preload.Alloc(m_ownedBuffers.back().size());
-    memcpy(preload, m_ownedBuffers.back().data(), m_ownedBuffers.back().size());
-
-    limitedStream->SetCache(m_ownedBuffers.back().size(), 0);
-    RINOK(limitedStream->InitAndSeek(0, m_ownedBuffers.back().size()));
-
-    return addItem(path, size, limitedStream, isFolder, flags, type);
-  }
-
-  HRESULT writeFPKG(ISequentialOutStream* outStream)
-  {
-
-  }
-private:
-  std::vector<FileEntry> m_files;
-  std::vector<std::vector<Byte>> m_ownedBuffers;
-  UInt64 m_totalDataSize;
-
-  uint32_t SwapEndian32(uint32_t v) { return _byteswap_ulong(v); }
-  uint64_t SwapEndian64(uint64_t v) { return _byteswap_uint64(v); }
-  uint16_t SwapEndian16(uint16_t v) { return _byteswap_ushort(v); }
-
-  // Calculate SHA256 hash
-  std::vector<uint8_t> CalculateSHA256(const uint8_t* data, size_t length) {
-    std::vector<uint8_t> hash(32);
-
-    HCRYPTPROV hProv = 0;
-    HCRYPTHASH hHash = 0;
-
-    if (CryptAcquireContext(&hProv, NULL, NULL, PROV_RSA_AES, CRYPT_VERIFYCONTEXT)) {
-      if (CryptCreateHash(hProv, CALG_SHA_256, 0, 0, &hHash)) {
-        if (CryptHashData(hHash, data, (DWORD)length, 0)) {
-          DWORD hashLen = 32;
-          CryptGetHashParam(hHash, HP_HASHVAL, hash.data(), &hashLen, 0);
-        }
-        CryptDestroyHash(hHash);
-      }
-      CryptReleaseContext(hProv, 0);
-    }
-
-    return hash;
-  }
-
-  uint32_t CalculateNameTableSize() {
-  
-  }
-
-  void BuildNameTable(std::vector<uint8_t>& nameTable) {
-   
-    }
-  
 };

@@ -15,17 +15,13 @@
 #include <chrono>
 #include <shlobj.h>
 
-#include "ps3_pkg.h"
-#include "ps4_pkg.h"
-#include "psx_pup.h"
-#include "ps5_pkg.h"
-#include "psvita_pkg.h"
-#include "PS3ISO.h"
-#include "log.h"
-
-// ---------------------------------------------------------------------
-// Common PKG/PUP constants
-// ---------------------------------------------------------------------
+#include "common/psx_pup.h"
+#include "common/log.h"
+#include "PS3/ps3iso.h"
+#include "PS3/ps3_pkg.h"
+#include "PS4/ps4_pkg.h"
+#include "PS5/ps5_pkg.h"
+#include "PSVita/psvita_pkg.h"
 
 enum PKG_FORMAT {
   PKG_FORMAT_UNKNOWN = 0,
@@ -41,9 +37,6 @@ enum PKG_FORMAT {
   PKG_FORMAT_PS3_ISO = 10
 };
 
-// ---------------------------------------------------------------------
-// Unified Handler class
-// ---------------------------------------------------------------------
 class PSXHandler {
   UInt64 archiveSize = 0;
   PKG_FORMAT pkgFormat = PKG_FORMAT_UNKNOWN;
@@ -53,7 +46,6 @@ class PSXHandler {
   bool m_streamReleased = false;
   std::vector<uint8_t> m_ps5RsaDecryptedData;
 
-  // Handler instances
   PS3PKGHandler ps3Handler;
   PS4PKGHandler ps4Handler;
 	PS5PKGHandler ps5Handler;
@@ -61,9 +53,6 @@ class PSXHandler {
   VitaPKGHandler vitaHandler;
 
 public:
-  // -----------------------------------------------------------------
-  // File entry description (unified for all formats)
-  // -----------------------------------------------------------------
   struct FileInfo {
     uint64_t offset = 0;
     uint64_t size = 0;
@@ -71,7 +60,6 @@ public:
     uint32_t flags = 0;
     uint32_t type = 0;
 
-    // PS5-specific
     uint32_t flags1 = 0;
     uint32_t flags2 = 0;
     uint8_t keyIndex = 0;
@@ -97,7 +85,6 @@ public:
 
   };
 
- 
   std::vector<FileInfo> items;
   CMyComPtr<IArchiveOpenVolumeCallback> volCallback;
 
@@ -112,6 +99,7 @@ public:
       logDebug(L"PSXHandler: Stream released");
     }
   }
+
   void Close() {
     ps3Handler = PS3PKGHandler();
     ps4Handler = PS4PKGHandler();
@@ -132,24 +120,19 @@ public:
     logDebug(L"PSXHandler: Full cleanup completed");
   }
 
- 
-  // SFO EDITOR INTEGRATION
   HRESULT EditSFOFile(FileInfo& sfoFile);
 
-	// PKG header accessors
   PKG_FORMAT GetFormat() const { return pkgFormat; }
   const PKG_HEADER_PS3& GetPS3Header() const { return ps3Handler.GetHeader(); }
   const PKG_HEADER_PS4& GetPS4Header() const { return ps4Handler.GetHeader(); }
   const PKG_HEADER_PS5& GetPS5Header() const { return ps5Handler.GetHeader(); }
 
-  // PS Vita PKG accessors
   const PKG_HEADER_VITA& GetVitaPKGHeader() const { return vitaHandler.GetHeader(); }
   std::wstring GetVitaTypeName() const {
     std::string s = vitaHandler.ContentTypeName();
     return std::wstring(s.begin(), s.end());
   }
 
-  // PUP header accessors
   const PS3_PUP_HEADER& GetPS3PUPHeader() const { return pupHandler.GetPS3Header(); }
   const PS4_PUP_HEADER& GetPS4PUPHeader() const { return pupHandler.GetPS4Header(); }
   bool IsPUPPS3() const { return pupHandler.IsPS3(); }
@@ -182,13 +165,12 @@ HRESULT PSXHandler::DetectFormat(IInStream* stream) {
     logDebug(L"Detected PS Vita PUP format");
     return S_OK;
   }
-  // Convert to big/little endian
+
   uint32_t magicBE = (magicBytes[0] << 24) | (magicBytes[1] << 16) |
     (magicBytes[2] << 8) | magicBytes[3];
   uint32_t magicLE = magicBytes[0] | (magicBytes[1] << 8) |
     (magicBytes[2] << 16) | (magicBytes[3] << 24);
 
-  // Diagnostic output
   wchar_t debugMsg[256];
   swprintf_s(debugMsg,
     L"DetectFormat: Raw=[%02X %02X %02X %02X] BE=0x%08X LE=0x%08X",
@@ -213,7 +195,6 @@ HRESULT PSXHandler::DetectFormat(IInStream* stream) {
     RINOK(stream->Seek(0, STREAM_SEEK_SET, nullptr));
   }
 
-  // Check against known formats
   struct FormatCheck {
     uint32_t magic;
     bool useBE;
@@ -240,7 +221,6 @@ HRESULT PSXHandler::DetectFormat(IInStream* stream) {
     }
   }
 
-  // Heuristic detection for PUP files without exact magic
   uint8_t header[0x20];
   RINOK(stream->Seek(0, STREAM_SEEK_SET, nullptr));
   RINOK(stream->Read(header, 0x20, &bytesRead));
@@ -268,11 +248,9 @@ HRESULT PSXHandler::DetectFormat(IInStream* stream) {
 HRESULT PSXHandler::Open(IInStream* stream, const uint64_t* fileSize, IArchiveOpenCallback* callback) {
   m_stream = stream;
 
-  // Determine archive size
   RINOK(stream->Seek(0, STREAM_SEEK_END, &archiveSize));
   RINOK(stream->Seek(0, STREAM_SEEK_SET, nullptr));
 
-  // Detect format
   RINOK(DetectFormat(stream));
 
   items.clear();
@@ -341,8 +319,6 @@ HRESULT PSXHandler::Open(IInStream* stream, const uint64_t* fileSize, IArchiveOp
       fi.fileTime1 = src.fileTime1;
       fi.fileTime2 = src.fileTime2;
       fi.fileTime3 = src.fileTime3;
-
-    
 
       items.push_back(std::move(fi));
     }
@@ -418,7 +394,7 @@ HRESULT PSXHandler::Open(IInStream* stream, const uint64_t* fileSize, IArchiveOp
     }
 
     logDebug(L"PS Vita PKG: Loaded " + std::to_wstring(items.size()));
-    }
+  }
 
   else if (pkgFormat == PKG_FORMAT_PS3_PUP || pkgFormat == PKG_FORMAT_PS4_PUP ||
     pkgFormat == PKG_FORMAT_PS5_PUP || pkgFormat == PKG_FORMAT_PSVITA_PUP) {
@@ -504,8 +480,8 @@ HRESULT PSXHandler::ExtractFile(size_t index, ISequentialOutStream* outStream, I
   HRESULT hr = S_OK;
 
   switch (pkgFormat) {
+
   case PKG_FORMAT_PS3: {
-    // Create proper PS3PKGHandler::FileInfo structure
     PS3PKGHandler::FileInfo ps3Item;
     ps3Item.offset = item.offset;
     ps3Item.size = item.size;
@@ -522,7 +498,6 @@ HRESULT PSXHandler::ExtractFile(size_t index, ISequentialOutStream* outStream, I
   }
 
   case PKG_FORMAT_PS4: {
-    // Create proper PS4PKGHandler::FileInfo structure
     PS4PKGHandler::FileInfo ps4Item;
     ps4Item.offset = item.offset;
     ps4Item.size = item.size;

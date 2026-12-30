@@ -5,9 +5,9 @@
 #include <algorithm>
 #include <string>
 #include "PS3_PKG_Crypto.h"
-#include "log.h"
-#include "sha.h"
-#include "sfo.h"
+#include "common/log.h"
+#include "common/sha.h"
+#include "common/sfo.h"
 
 // ---------------------------------------------------------------------
 // PS3 PKG constants

@@ -18,7 +18,7 @@
 #include "MyCom.h"
 #include "PropVariant.h"
 #include "StreamUtils.h"
-#include "log.h"
+#include "common/log.h"
 
 class PS3ISOWriter
 {

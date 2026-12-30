@@ -78,7 +78,6 @@ namespace NArchive {
 			UInt32 imageVersion;
 		};
 
-		// PS3-specific handler
 		class CHandlerPS3 : public CHandler {
 		public:
 			CHandlerPS3() : CHandler(PKG_FORMAT_PS3) {
@@ -86,7 +85,6 @@ namespace NArchive {
 			}
 		};
 
-		// PS4-specific handler
 		class CHandlerPS4 : public CHandler {
 		public:
 			CHandlerPS4() : CHandler(PKG_FORMAT_PS4) {
@@ -94,7 +92,6 @@ namespace NArchive {
 			}
 		};
 
-		// PS5-specific handler (read-only for now)
 		class CHandlerPS5 : public CHandler {
 		public:
 			CHandlerPS5() : CHandler(PKG_FORMAT_PS5) {
@@ -110,7 +107,6 @@ namespace NArchive {
 			STDMETHOD(Open)(IInStream*, const UInt64*, IArchiveOpenCallback*) override { return S_FALSE; }
 		};
 
-		// PS3 ISO (write-only; reading .iso stays with 7-Zip's own ISO handler)
 		class CHandlerPS3ISO : public CHandler {
 		public:
 			CHandlerPS3ISO() : CHandler(PKG_FORMAT_PS3_ISO) {
@@ -119,14 +115,9 @@ namespace NArchive {
 			STDMETHOD(Open)(IInStream*, const UInt64*, IArchiveOpenCallback*) override { return S_FALSE; }
 		};
 
-		// Implement IInArchive property methods
 		IMP_IInArchive_Props
 			IMP_IInArchive_ArcProps
 
-
-			/**
-			 * @brief Retrieves a value for a specific archive-level property.
-			 */
 			STDMETHODIMP CHandler::GetArchiveProperty(PROPID propID, PROPVARIANT* value)
 		{
 			logDebug(L"GetArchiveProperty called, propID=" + std::to_wstring(propID));
@@ -151,7 +142,6 @@ namespace NArchive {
 					break;
 				case kpidVersion:
 				{
-					// 0x03700000 -> "3.70"
 					wchar_t v[32];
 					swprintf_s(v, L"%X.%02X", (imageVersion >> 24) & 0xFF, (imageVersion >> 16) & 0xFF);
 					vprop = v;
@@ -164,16 +154,15 @@ namespace NArchive {
 			NCOM::CPropVariant prop;
 
 			switch (propID) {
-			case kpidHostOS:  // Format (PS3/PS4 PKG/PUP)
+			case kpidHostOS:  
 				if (!formatName.empty()) {
 					prop = formatName.c_str();
 				}
 				break;
 
-			case kpidComment:  // Content ID (or file count for PUP)
+			case kpidComment:  
 				if (PKGHandler.GetFormat() == PKG_FORMAT_PS3_PUP ||
 					PKGHandler.GetFormat() == PKG_FORMAT_PS4_PUP) {
-					// For PUP, show file count
 					std::wstring pupInfo = L"Files: " + std::to_wstring(items.size());
 					if (PKGHandler.GetFormat() == PKG_FORMAT_PS4_PUP) {
 						pupInfo += L" (PS4 Update)";
@@ -188,7 +177,7 @@ namespace NArchive {
 				}
 				break;
 
-			case kpidMethod:  // Package Type
+			case kpidMethod:  
 			{
 				std::wstring typeStr;
 
@@ -224,11 +213,11 @@ namespace NArchive {
 			}
 			break;
 
-			case kpidPhySize:  // Total Size
+			case kpidPhySize:  
 				prop = totalSize;
 				break;
 
-			case kpidVersion:  // Image Version (PUP only)
+			case kpidVersion: 
 				if (PKGHandler.GetFormat() == PKG_FORMAT_PS3_PUP ||
 					PKGHandler.GetFormat() == PKG_FORMAT_PS4_PUP) {
 					wchar_t versionStr[32];
@@ -242,9 +231,6 @@ namespace NArchive {
 			return S_OK;
 		}
 
-		/**
-		 * @brief Opens the archive (PS3 PKG, PS4 PKG, PS3 PUP, or PS4 PUP) for reading.
-		 */
 		STDMETHODIMP CHandler::Open(IInStream* stream, const UInt64* maxCheckStartPosition, IArchiveOpenCallback* callback) {
 			logDebug(L"=== ARCHIVE OPEN CALLED (PS3/PS4 PKG + PUP UNIFIED) ===");
 			Close();
@@ -254,13 +240,11 @@ namespace NArchive {
 				return S_FALSE;
 			}
 
-			// Get actual file size
 			UInt64 actualFileSize = 0;
 			stream->Seek(0, STREAM_SEEK_END, &actualFileSize);
 			stream->Seek(0, STREAM_SEEK_SET, nullptr);
 			logDebug(L"Open: Actual file size = " + std::to_wstring(actualFileSize));
 
-			// Read header to determine format
 			const size_t headerSize = 0x20;
 			char headerBuf[headerSize];
 			HRESULT result = stream->Read(headerBuf, headerSize, nullptr);
@@ -269,14 +253,12 @@ namespace NArchive {
 				return result;
 			}
 
-			// Check for PS3 PKG, PS4 PKG, or PS3 PUP signature
 			bool isPS3PKG = (memcmp(headerBuf, kSignaturePS3, 4) == 0);
 			bool isPS4PKG = (memcmp(headerBuf, kSignaturePS4, 4) == 0);
 			bool isPS5PKG = (memcmp(headerBuf, kSignaturePS5, 4) == 0);
 			bool isVitaPUP = IsPSVitaPup((const uint8_t*)headerBuf);
 			bool isPS3PUP = (memcmp(headerBuf, kSignaturePS3PUP, 4) == 0) && !isVitaPUP;
 
-			// PS4 PUP detection
 			bool isPS4PUP = false;
 
 			if (!isPS3PKG && !isPS4PKG && !isPS5PKG && !isPS3PUP && !isVitaPUP) {
@@ -314,7 +296,6 @@ namespace NArchive {
 				return S_FALSE;
 			}
 
-			// Set format name
 			if (isVitaPUP) {
 				formatName = L"PS Vita PUP";
 			}
@@ -334,21 +315,17 @@ namespace NArchive {
 				formatName = L"PS4 PUP";
 			}
 
-			// Reset stream to beginning
 			stream->Seek(0, STREAM_SEEK_SET, nullptr);
 
-			// Open archive with unified handler
 			result = PKGHandler.Open(stream, nullptr, callback);
 			if (FAILED(result)) {
 				logDebug(L"Open: PKGHandler.Open failed");
 				return result;
 			}
 
-			// Copy items from handler
 			items = PKGHandler.items;
 			logDebug(L"Open: Copied " + std::to_wstring(items.size()) + L" items");
 
-			// Store archive properties
 			if (PKGHandler.GetFormat() == PKG_FORMAT_PS3) {
 				const auto& header = PKGHandler.GetPS3Header();
 
@@ -433,15 +410,9 @@ namespace NArchive {
 			return S_OK;
 		}
 
-		/**
-		 * @brief Closes the archive and releases all resources.
-		 */
 		STDMETHODIMP CHandler::Close() {
 			logDebug(L"CHandler::Close called");
 
-
-
-			// Clear local data structures
 			items.clear();
 			contentID.clear();
 			formatName.clear();
@@ -453,9 +424,6 @@ namespace NArchive {
 			return S_OK;
 		}
 
-		/**
-		 * @brief Retrieves the total number of items.
-		 */
 		STDMETHODIMP CHandler::GetNumberOfItems(UInt32* numItems) {
 			if (numItems == nullptr) {
 				logDebug(L"GetNumberOfItems: NULL pointer!");
@@ -467,11 +435,6 @@ namespace NArchive {
 			return S_OK;
 		}
 
-
-
-		/**
-		 * @brief Converts Unix time to Windows FILETIME
-		 */
 		static void UnixTimeToFileTime(int64_t unixTime, FILETIME* ft) {
 			if (unixTime <= 0) {
 				ft->dwLowDateTime = 0;
@@ -486,9 +449,6 @@ namespace NArchive {
 			ft->dwHighDateTime = (DWORD)(windowsTime >> 32);
 		}
 
-		/**
-		 * @brief Retrieves a property value for a specific item.
-		 */
 		STDMETHODIMP CHandler::GetProperty(UInt32 index, PROPID propID, PROPVARIANT* value)
 		{
 			if (value == nullptr) {
@@ -607,9 +567,6 @@ namespace NArchive {
 			return S_OK;
 		}
 
-		/**
-		 * @brief Extracts items from the archive.
-		 */
 		STDMETHODIMP CHandler::Extract(const UInt32* indices, UInt32 numItems, Int32 testMode, IArchiveExtractCallback* extractCallback) {
 			logDebug(L"Extract called: numItems=" + std::to_wstring(numItems));
 
@@ -681,9 +638,6 @@ namespace NArchive {
 			return lps->SetCur();
 		}
 
-		/**
-		 * @brief Retrieves a stream for a specific item.
-		 */
 		STDMETHODIMP CHandler::GetStream(UInt32 index, ISequentialInStream** stream) {
 			logDebug(L"GetStream called: index=" + std::to_wstring(index));
 			*stream = nullptr;
@@ -698,11 +652,6 @@ namespace NArchive {
 			return S_OK;
 		}
 
-		/**
-		 * @brief Detects if a path structure contains PS3 content at root and should skip the container folder
-		 * @param items List of all items being added
-		 * @return The common root folder to strip, or empty string if no stripping needed
-		 */
 		static std::string DetectPS3RootFolder(const std::vector<std::string>& paths, const std::vector<bool>& isFolder)
 		{
 			if (paths.empty() || paths.size() != isFolder.size())
@@ -710,7 +659,6 @@ namespace NArchive {
 
 			logDebug(L"DetectPS3RootFolder: Analyzing " + std::to_wstring(paths.size()) + L" paths");
 
-			// Common PS3 required directories/files
 			static const std::vector<std::string> ps3Markers = {
 					"PS3_GAME",
 					"USRDIR",
@@ -723,7 +671,6 @@ namespace NArchive {
 					"PS3LOGO.DAT"
 			};
 
-			// Find the common root folder (if any)
 			std::string commonRoot;
 			bool hasCommonRoot = false;
 			int rootFolderIndex = -1;
@@ -736,7 +683,6 @@ namespace NArchive {
 					firstSlash = path.find('\\');
 
 				if (firstSlash != std::string::npos) {
-					// Path has a slash - extract root folder
 					std::string rootFolder = path.substr(0, firstSlash);
 
 					if (commonRoot.empty()) {
@@ -745,15 +691,12 @@ namespace NArchive {
 						logDebug(L"  Common root candidate: " + std::wstring(commonRoot.begin(), commonRoot.end()));
 					}
 					else if (rootFolder != commonRoot) {
-						// Multiple root folders - don't strip anything
 						logDebug(L"  Multiple root folders detected, no stripping");
 						return "";
 					}
 				}
 				else {
-					// No slash in path - could be the root folder itself or a file at root
 					if (isFolder[idx]) {
-						// This is likely the root folder entry itself
 						if (commonRoot.empty()) {
 							commonRoot = path;
 							rootFolderIndex = (int)idx;
@@ -761,13 +704,11 @@ namespace NArchive {
 							logDebug(L"  Found root folder entry: " + std::wstring(commonRoot.begin(), commonRoot.end()));
 						}
 						else if (path != commonRoot) {
-							// Multiple root folders
 							logDebug(L"  Multiple root folders detected, no stripping");
 							return "";
 						}
 					}
 					else {
-						// File at root level (not in any folder) - don't strip
 						logDebug(L"  File at root level detected: " + std::wstring(path.begin(), path.end()));
 						return "";
 					}
@@ -779,27 +720,22 @@ namespace NArchive {
 				return "";
 			}
 
-			// Check if any PS3 content markers exist directly under the common root
 			int markerCount = 0;
 			for (size_t idx = 0; idx < paths.size(); idx++) {
 				const auto& path = paths[idx];
 
-				// Skip the root folder entry itself
 				if ((int)idx == rootFolderIndex) {
 					continue;
 				}
 
-				// Remove the common root prefix to get relative path
 				std::string relativePath = path;
 				if (relativePath.length() > commonRoot.length() + 1) {
 					relativePath = relativePath.substr(commonRoot.length() + 1);
 				}
 				else if (relativePath.length() == commonRoot.length() && relativePath == commonRoot) {
-					// This is the root folder itself
 					continue;
 				}
 
-				// Check if this path starts with a PS3 marker
 				for (const auto& marker : ps3Markers) {
 					if (relativePath == marker ||
 						relativePath.find(marker + "/") == 0 ||
@@ -807,19 +743,17 @@ namespace NArchive {
 						markerCount++;
 						logDebug(L"  Found PS3 marker: " + std::wstring(marker.begin(), marker.end()) +
 							L" in path: " + std::wstring(relativePath.begin(), relativePath.end()));
-						break; // Found marker for this path, move to next path
+						break; 
 					}
 				}
 			}
 
-			// If we found at least 2 PS3 markers, it's likely PS3 content - strip the root
 			if (markerCount >= 2) {
 				logDebug(L"   STRIPPING ROOT: " + std::wstring(commonRoot.begin(), commonRoot.end()) +
 					L" (found " + std::to_wstring(markerCount) + L" PS3 markers)");
 				return commonRoot;
 			}
 
-			// No PS3 markers found - keep the structure as-is
 			logDebug(L"  Not enough PS3 markers found (" + std::to_wstring(markerCount) + L"), keeping structure");
 			return "";
 		}
@@ -837,13 +771,10 @@ namespace NArchive {
 			CMyComPtr<IArchiveUpdateCallback2> callback2;
 			RINOK(callback->QueryInterface(IID_IArchiveUpdateCallback2, (void**)&callback2));
 
-			// Determine which format we're writing
 			PKG_FORMAT targetFormat = PKGHandler.GetFormat();
 
-			// If no format detected (new archive), default to PS3
 			if (targetFormat == PKG_FORMAT_UNKNOWN) {
-				targetFormat = (m_defaultFormat == PKG_FORMAT_PSVITA_VPK || m_defaultFormat == PKG_FORMAT_PS3_ISO)
-					? m_defaultFormat : PKG_FORMAT_PS3;
+				targetFormat = m_defaultFormat;
 				logDebug(L"UpdateItems: No format detected, using default");
 			}
 
@@ -868,7 +799,6 @@ namespace NArchive {
 
 			std::string contentIDStr;
 
-			// Get existing Content ID
 			if (!items.empty() && !contentID.empty()) {
 				for (size_t i = 0; i < contentID.length() && i < 0x2F; i++) {
 					contentIDStr += (char)contentID[i];
@@ -876,7 +806,6 @@ namespace NArchive {
 				logDebug(L"UpdateItems: Using existing Content ID: " + contentID);
 			}
 
-			// Pre-cache files from archive
 			logDebug(L"UpdateItems: Pre-caching files from archive...");
 			std::map<UInt32, std::vector<Byte>> cachedFiles;
 
@@ -962,14 +891,15 @@ namespace NArchive {
 				prop.Clear();
 			}
 
-			std::string rootToStrip = DetectPS3RootFolder(allPaths, allIsFolder);
+			std::string rootToStrip;
+			if (targetFormat != PKG_FORMAT_PS4)
+				rootToStrip = DetectPS3RootFolder(allPaths, allIsFolder);
 
 			if (!rootToStrip.empty()) {
 				logDebug(L"Stripping root folder: " + std::wstring(rootToStrip.begin(), rootToStrip.end()));
 			}
-			else {
-				// If no root detected from DetectPS3RootFolder, try to find a common prefix for new files
-				// This handles the case where we're adding files from a folder on disk
+			else if (targetFormat != PKG_FORMAT_PS4) {
+
 				std::string commonPrefix;
 				bool hasNewFiles = false;
 
@@ -997,7 +927,6 @@ namespace NArchive {
 					}
 				}
 
-				// Only strip if we found a common prefix and it's not a system path
 				if (hasNewFiles && !commonPrefix.empty() &&
 					commonPrefix.find("..") == std::string::npos &&
 					commonPrefix != "PARAM.SFO" && commonPrefix != "ICON0.PNG" &&
@@ -1039,7 +968,6 @@ namespace NArchive {
 					continue;
 				}
 
-				// Get size
 				UInt64 size = 0;
 				if (!isFolder) {
 					RINOK(callback->GetProperty(i, kpidSize, &prop));
@@ -1069,7 +997,6 @@ namespace NArchive {
 				info.isFromArchive = isFromArchive;
 				info.archiveIndex = indexInArchive;
 
-				// Get stream for new files
 				if (!isFromArchive && !isFolder && size > 0) {
 					CMyComPtr<ISequentialInStream> fileInStream;
 					RINOK(callback->GetStream(i, &fileInStream));
@@ -1087,7 +1014,6 @@ namespace NArchive {
 
 				itemList.push_back(info);
 
-				// Content ID derivation (if not already set)
 				if (contentIDStr.empty() && !path.empty()) {
 					size_t dashPos = path.find('-');
 					size_t underscorePos = path.find('_');
@@ -1150,9 +1076,6 @@ namespace NArchive {
 					}
 				}
 
-				// ========================================================================
-				// ADDED: Find PARAM.SFO and read Content ID from memory
-				// ========================================================================
 				std::vector<uint8_t> sfoBuffer;
 				UInt32 sfoIndex = (UInt32)-1;
 
@@ -1166,7 +1089,6 @@ namespace NArchive {
 						logDebug(L"UpdateItems: Found PARAM.SFO at: " + std::wstring(item.path.begin(), item.path.end()));
 
 						if (item.isFromArchive) {
-							// It's from the archive, use cached file
 							auto it = cachedFiles.find(item.archiveIndex);
 							if (it != cachedFiles.end()) {
 								sfoBuffer = it->second;
@@ -1175,7 +1097,6 @@ namespace NArchive {
 							}
 						}
 						else if (item.newStream && item.size > 0) {
-							// It's a new file being added
 							sfoBuffer.resize(item.size);
 							RINOK(item.newStream->Seek(0, STREAM_SEEK_SET, nullptr));
 
@@ -1190,14 +1111,12 @@ namespace NArchive {
 								sfoBuffer.clear();
 							}
 
-							// Reset stream position
 							RINOK(item.newStream->Seek(0, STREAM_SEEK_SET, nullptr));
 						}
 						break;
 					}
 				}
 
-				// Try to read Content ID from SFO buffer
 				if (!sfoBuffer.empty() && contentIDStr.empty()) {
 					std::string sfoContentID = SFOReader::getContentIDFromMemory(sfoBuffer.data(), sfoBuffer.size());
 					if (!sfoContentID.empty()) {
@@ -1212,7 +1131,6 @@ namespace NArchive {
 				else if (sfoBuffer.empty()) {
 					logDebug(L"UpdateItems: PARAM.SFO not found in item list");
 				}
-				// ========================================================================
 
 				logDebug(L"UpdateItems: Writing PS3 PKG to output stream...");
 				RINOK(writer.writePKG(outStream, callback, contentIDStr, "", true));
@@ -1247,7 +1165,11 @@ namespace NArchive {
 				}
 
 				logDebug(L"UpdateItems: Writing PS4 PKG (FPKG) to output stream...");
-				//	RINOK(writer.writeFPKG(outStream, callback, contentIDStr));
+				HRESULT hr = writer.writeFPKG(outStream);
+				if (FAILED(hr)) {
+					logDebug(L"writeFPKG: " + std::wstring(writer.error.begin(), writer.error.end()));
+					return hr;
+				}
 				logDebug(L"UpdateItems: PS4 PKG (FPKG) written successfully!");
 			}
 			else if (targetFormat == PKG_FORMAT_PS5) {
@@ -1291,7 +1213,6 @@ namespace NArchive {
 			if (size < 0x20)
 				return k_IsArc_Res_NEED_MORE;
 
-			// Check all known signatures
 			if (memcmp(p, "\x7F\x50\x4B\x47", 4) == 0 ||  // PS3 PKG
 				memcmp(p, "\x7F\x43\x4E\x54", 4) == 0 ||  // PS4 PKG
 				memcmp(p, "\x53\x43\x45\x55", 4) == 0 ||  // PS3 PUP
@@ -1300,7 +1221,6 @@ namespace NArchive {
 				return k_IsArc_Res_YES;
 			}
 
-			// PS4 PUP detection (no magic signature)
 			UInt16 hs = p[0x0C] | (p[0x0D] << 8);
 			UInt16 ec = p[0x18] | (p[0x19] << 8);
 			if (hs >= 0x20 && hs <= 0x100000 && ec > 0 && ec <= 5000)
