@@ -210,6 +210,8 @@ namespace NUEPak {
 			IndexEncrypted = false;
 			Password.Empty();
 			_hasKey = false;
+			if (!_oodle)
+				_oodleTried = false;
 		}
 
 		HRESULT AskKey(IUnknown* callback)
@@ -313,6 +315,24 @@ namespace NUEPak {
 			return res;
 		}
 
+		bool HasOodle()
+		{
+			if (!_oodleTried)
+			{
+				_oodleTried = true;
+				_oodle = LoadOodle();
+			}
+			return _oodle != NULL;
+		}
+
+		bool OodleMissing()
+		{
+			for (unsigned i = 0; i < Items.Size(); i++)
+				if (Kind(Items[i].Method) == kOodle)
+					return !HasOodle();
+			return false;
+		}
+
 		HRESULT Decode(const CItem& item, CByteBuffer& out)
 		{
 			if (item.Size > kMaxSize || item.PackSize > kMaxSize || (item.Encrypted && !_hasKey))
@@ -329,15 +349,10 @@ namespace NUEPak {
 			}
 			if (kind == kOther)
 				return E_NOTIMPL;
-			if (kind == kOodle)
+			if (kind == kOodle && !HasOodle())
 			{
-				if (!_oodle)
-					_oodle = LoadOodle();
-				if (!_oodle)
-				{
-					logDebug(L"UEPak: no oo2core_*.dll next to the plugin, cannot decode Oodle");
-					return E_NOTIMPL;
-				}
+				logDebug(L"UEPak: Oodle DLL not available, cannot decode");
+				return E_NOTIMPL;
 			}
 
 			size_t pos = 0;
@@ -375,13 +390,13 @@ namespace NUEPak {
 			return pos == size ? S_OK : S_FALSE;
 		}
 
-		const wchar_t* MethodName(UInt32 method) const
+		const wchar_t* MethodName(UInt32 method) 
 		{
 			switch (Kind(method))
 			{
 			case kNone: return L"Store";
 			case kZlib: return L"Zlib";
-			case kOodle: return L"Oodle";
+			case kOodle: return HasOodle() ? L"Oodle" : L"Oodle (DLL missing)";
 			case kZstd: return L"Zstd";
 			default: return L"Unknown";
 			}
@@ -394,6 +409,7 @@ namespace NUEPak {
 		char _names[5][33] = {};
 		unsigned _numNames = 0;
 		OodleFunc _oodle = NULL;
+		bool _oodleTried = false;
 		Byte _key[32] = {};
 		bool _hasKey = false;
 
@@ -640,7 +656,8 @@ namespace NUEPak {
 
 	static constexpr const PROPID kArcProps[] =
 	{
-		kpidPhySize
+		kpidPhySize,
+		kpidWarning
 	};
 
 	IMP_IInArchive_Props
@@ -675,6 +692,8 @@ namespace NUEPak {
 			NWindows::NCOM::CPropVariant prop;
 		if (propID == kpidPhySize)
 			prop = _reader.FileSize;
+		else if (propID == kpidWarning && _reader.OodleMissing())
+			prop = L"Oodle files can't be extracted: put oo2core_*.dll (matching 32/64-bit) in the plugin folder, then reopen.";
 		prop.Detach(value);
 		return S_OK;
 		COM_TRY_END
