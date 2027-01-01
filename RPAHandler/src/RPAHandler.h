@@ -16,23 +16,15 @@
 #include <thread>
 #include <mutex>
 #include <atomic>
+#include "log.h"
 #include "zlib_decoder.h"
 
-// Forward declarations for COM interfaces
 interface IInStream;
 interface IArchiveOpenCallback;
 interface IArchiveOpenVolumeCallback;
 
-// Utility macro for checking HRESULT
 #ifndef RINOK
 #define RINOK(x) { HRESULT __result_ = (x); if (__result_ != S_OK) return __result_; }
-#endif
-
-#ifdef _DEBUG
-static void logDebug(const std::string& message);
-static void logDebug(const std::wstring& message);
-#else
-#define logDebug(...) ((void)0)
 #endif
 
 static std::string wideToUtf8(const std::wstring& wstr);
@@ -429,9 +421,9 @@ std::shared_ptr<PickleParser::Value> PickleParser::parse() {
 
 			case Pickle::FRAME: {
 				uint64_t frameSize = readUInt64();
-#ifdef _DEBUG
+
 				logDebug("Frame size: " + std::to_string(frameSize));
-#endif
+
 				break;
 			}
 
@@ -707,10 +699,9 @@ std::shared_ptr<PickleParser::Value> PickleParser::parse() {
 				break;
 
 			default:
-#ifdef _DEBUG
+
 				logDebug("Unknown pickle opcode: 0x" +
 					std::to_string(static_cast<int>(opcode)));
-#endif
 				break;
 			}
 		}
@@ -891,41 +882,6 @@ private:
 		std::atomic<int>& progress);
 };
 
-// Utility functions
-static std::wstring getDesktopPath() {
-	wchar_t path[MAX_PATH];
-	if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_DESKTOP, nullptr, SHGFP_TYPE_CURRENT, path))) {
-		return std::wstring(path);
-	}
-	return L".";
-}
-
-#ifdef _DEBUG
-static void logDebug(const std::string& message) {
-	static std::string logFilePath;
-	if (logFilePath.empty()) {
-		std::wstring desktopPath = getDesktopPath();
-		std::wstring logPathW = desktopPath + L"\\rpa_debug.log";
-		logFilePath = wideToUtf8(logPathW);
-	}
-
-	std::ofstream logFile(logFilePath, std::ios::app);
-	if (!logFile.is_open()) return;
-
-	auto now = std::chrono::system_clock::now();
-	std::time_t now_c = std::chrono::system_clock::to_time_t(now);
-	char timeStr[64] = {};
-	ctime_s(timeStr, sizeof(timeStr), &now_c);
-	timeStr[strcspn(timeStr, "\n")] = 0;
-
-	logFile << "[" << timeStr << "] " << message << "\n";
-}
-
-static void logDebug(const std::wstring& message) {
-	logDebug(wideToUtf8(message));
-}
-#endif
-
 static std::string wideToUtf8(const std::wstring& wstr) {
 	if (wstr.empty()) return {};
 	int size_needed = WideCharToMultiByte(CP_UTF8, 0, wstr.c_str(), -1, nullptr, 0, nullptr, nullptr);
@@ -944,7 +900,6 @@ static std::wstring utf8ToWide(const std::string& str) {
 	return wstrTo;
 }
 
-// Constructor/Destructor
 RPAArchiveHandler::RPAArchiveHandler()
 	: archiveVersion(RPA::VERSION_UNKNOWN)
 	, offset(0)
@@ -963,7 +918,6 @@ RPAArchiveHandler::~RPAArchiveHandler() {
 	}
 }
 
-// Helper method implementations
 bool RPAArchiveHandler::checkVersion(double version, double check) {
 	return std::abs(version - check) < 0.01;
 }
@@ -1070,9 +1024,7 @@ int64_t RPAArchiveHandler::calculateObfuscationKey() {
 }
 
 HRESULT RPAArchiveHandler::parsePickleData(const std::vector<uint8_t>& data) {
-#ifdef _DEBUG
 	logDebug("Parsing pickle data, size: " + std::to_string(data.size()));
-#endif
 
 	try {
 		PickleParser parser(data.data(), data.size());
@@ -1213,9 +1165,7 @@ HRESULT RPAArchiveHandler::parseIndex(IInStream* stream) {
 		return E_FAIL;
 	}
 
-#ifdef _DEBUG
 	logDebug("Decompressed index: " + std::to_string(output->length) + " bytes");
-#endif
 
 	std::vector<uint8_t> decompressed;
 	decompressed.reserve(output->length);
@@ -1260,9 +1210,7 @@ HRESULT RPAArchiveHandler::parseIndexFromMemory(const uint8_t* data, size_t size
 		return E_FAIL;
 	}
 
-#ifdef _DEBUG
 	logDebug("Decompressed index: " + std::to_string(output->length) + " bytes");
-#endif
 
 	std::vector<uint8_t> decompressed;
 	decompressed.reserve(output->length);
@@ -1292,7 +1240,6 @@ HRESULT RPAArchiveHandler::deobfuscateIndexData() {
 	return S_OK;
 }
 
-// Main Open implementation
 HRESULT RPAArchiveHandler::Open(IInStream* stream, const UInt64* fileSize,
 	IArchiveOpenCallback* callback) {
 
@@ -1337,7 +1284,6 @@ HRESULT RPAArchiveHandler::Open(IInStream* stream, const UInt64* fileSize,
 	return S_OK;
 }
 
-// Extract file implementation
 HRESULT RPAArchiveHandler::ExtractFile(IInStream* stream, const std::string& fileName,
 	std::vector<uint8_t>& output) {
 
@@ -1489,7 +1435,6 @@ HRESULT RPAArchiveHandler::BatchExtractFiles(const std::vector<std::string>& fil
 		requests[i].output = &outputs[i];
 	}
 
-	// Distribute work across threads
 	std::vector<std::thread> threads;
 	std::atomic<int> progress(0);
 
@@ -1511,7 +1456,6 @@ HRESULT RPAArchiveHandler::BatchExtractFiles(const std::vector<std::string>& fil
 			});
 	}
 
-	// Wait for all threads
 	for (auto& thread : threads) {
 		thread.join();
 	}
@@ -1521,7 +1465,6 @@ HRESULT RPAArchiveHandler::BatchExtractFiles(const std::vector<std::string>& fil
 
 	logDebug("Batch extraction completed in " + std::to_string(duration.count()) + " ms");
 
-	// Check results
 	int successCount = 0;
 	for (const auto& req : requests) {
 		if (req.success) successCount++;
