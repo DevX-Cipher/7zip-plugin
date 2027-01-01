@@ -176,9 +176,6 @@
     <ClInclude Include="src\xbinary.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="src\log.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
   </ItemGroup>
   <!-- Resource files -->
   <ItemGroup>
