@@ -42,6 +42,7 @@ namespace NArchive {
     class CHandlerNRO : public CHandler { public: CHandlerNRO() : CHandler(SWITCH_FORMAT_NRO) {} };
     class CHandlerNSP : public CHandler { public: CHandlerNSP() : CHandler(SWITCH_FORMAT_NSP) {} };
     class CHandlerXCI : public CHandler { public: CHandlerXCI() : CHandler(SWITCH_FORMAT_XCI) {} };
+    class CHandlerNCA : public CHandler { public: CHandlerNCA() : CHandler(SWITCH_FORMAT_NCA) {} };
 
     IMP_IInArchive_Props
       IMP_IInArchive_ArcProps
@@ -55,12 +56,14 @@ namespace NArchive {
         case SWITCH_FORMAT_NRO: prop = L"Nintendo Switch NRO"; break;
         case SWITCH_FORMAT_NSP: prop = L"Nintendo Switch NSP"; break;
         case SWITCH_FORMAT_XCI: prop = L"Nintendo Switch XCI"; break;
+        case SWITCH_FORMAT_NCA: prop = L"Nintendo Switch NCA"; break;
         default: break;
         }
         break;
       case kpidComment: {
         std::string id = m_archive.BuildIdHex();
-        if (!id.empty()) { std::wstring w = L"BuildID: " + std::wstring(id.begin(), id.end()); prop = w.c_str(); }
+        std::string text = id.empty() ? m_archive.Problem() : "BuildID: " + id;
+        if (!text.empty()) { std::wstring w(text.begin(), text.end()); prop = w.c_str(); }
         break;
       }
       case kpidPhySize: prop = (UInt64)m_archive.PhysicalSize(); break;
@@ -266,6 +269,24 @@ namespace NArchive {
     };
     struct CRegisterArc_XCI { CRegisterArc_XCI() { RegisterArc(&g_ArcInfo_XCI); } };
     static CRegisterArc_XCI g_RegisterArc_XCI;
+
+    static IInArchive* CreateArcIn_NCA() { return new CHandlerNCA(); }
+    static const CArcInfo g_ArcInfo_NCA = {
+      0,
+      0xE8,
+      0,
+      0,
+      0,
+      nullptr,
+      "Switch NCA",
+      "nca",
+      nullptr,
+      CreateArcIn_NCA,
+      nullptr,
+      nullptr
+    };
+    struct CRegisterArc_NCA { CRegisterArc_NCA() { RegisterArc(&g_ArcInfo_NCA); } };
+    static CRegisterArc_NCA g_RegisterArc_NCA;
 
   } // namespace NSwitch
 } // namespace NArchive

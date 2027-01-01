@@ -1,6 +1,7 @@
 #pragma once
 #include <set>
 
+#include "NCA.h"
 #include "NRO.h"
 #include "NSP.h"
 #include "XCI.h"
@@ -11,7 +12,8 @@ enum SWITCH_FORMAT {
   SWITCH_FORMAT_UNKNOWN = 0,
   SWITCH_FORMAT_NRO = 1,
   SWITCH_FORMAT_NSP = 2,
-  SWITCH_FORMAT_XCI = 3
+  SWITCH_FORMAT_XCI = 3,
+  SWITCH_FORMAT_NCA = 4
 };
 
 class SwitchArchive {
@@ -19,6 +21,7 @@ class SwitchArchive {
   NROHandler nro;
   NSPHandler nsp;
   XCIHandler xci;
+  NCAHandler nca;
 
 public:
   struct FileInfo {
@@ -31,12 +34,14 @@ public:
 
   SWITCH_FORMAT GetFormat() const { return format; }
   std::string BuildIdHex() const { return format == SWITCH_FORMAT_NRO ? nro.BuildIdHex() : std::string(); }
+  std::string Problem() const { return format == SWITCH_FORMAT_NCA ? nca.problem : std::string(); }
 
   uint64_t PhysicalSize() const {
     switch (format) {
     case SWITCH_FORMAT_NRO: return nro.archiveSize;
     case SWITCH_FORMAT_NSP: return nsp.archiveSize;
     case SWITCH_FORMAT_XCI: return xci.archiveSize;
+    case SWITCH_FORMAT_NCA: return nca.archiveSize;
     default: return 0;
     }
   }
@@ -45,6 +50,7 @@ public:
     nro.Close();
     nsp.Close();
     xci.Close();
+    nca.Close();
     items.clear();
     format = SWITCH_FORMAT_UNKNOWN;
   }
@@ -70,6 +76,11 @@ public:
       if (hr == S_OK)
         for (const auto& f : xci.items) items.push_back({ f.path, f.size, f.isFolder });
       break;
+    case SWITCH_FORMAT_NCA:
+      hr = nca.Open(stream);
+      if (hr == S_OK)
+        for (const auto& f : nca.items) items.push_back({ f.path, f.size, f.isFolder });
+      break;
     default:
       break;
     }
@@ -83,6 +94,7 @@ public:
     case SWITCH_FORMAT_NRO: return out ? nro.ExtractFile(index, out) : S_OK;
     case SWITCH_FORMAT_NSP: return nsp.ExtractFile(index, out, progress, done);
     case SWITCH_FORMAT_XCI: return xci.ExtractFile(index, out, progress, done, hashOk);
+    case SWITCH_FORMAT_NCA: return nca.ExtractFile(index, out, progress, done);
     default: return E_FAIL;
     }
   }
@@ -303,6 +315,7 @@ private:
     if (has(0, "PFS0")) format = SWITCH_FORMAT_NSP;
     else if (has(0x10, "NRO0")) format = SWITCH_FORMAT_NRO;
     else if (has(0x100, "HEAD") || has(0x1100, "HEAD")) format = SWITCH_FORMAT_XCI;
+    else if (NCAHandler::IsNca(stream)) format = SWITCH_FORMAT_NCA;
     else return S_FALSE;
     return S_OK;
   }
