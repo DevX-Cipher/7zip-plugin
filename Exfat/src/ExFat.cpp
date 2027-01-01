@@ -149,9 +149,6 @@ static void ExFATTimeToFileTime(uint32_t exfatTime, FILETIME* ft)
 		return;
 	}
 
-	// ExFAT epoch: 1980-01-01 00:00:00
-	// Windows epoch: 1601-01-01 00:00:00
-	// Difference: 11644473600 seconds
 	const uint64_t EPOCH_DIFF = 11644473600ULL;
 	const uint64_t TICKS_PER_SECOND = 10000000ULL;
 
