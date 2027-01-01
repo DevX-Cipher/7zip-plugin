@@ -7,18 +7,19 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <cstdarg>
+#include <share.h>
+#include <shlobj.h>
+#include <chrono>
 
+#include "log.h"
 #include "LzmaDec.h"
 #include "Lzma2Dec.h"
 #include "IArchive.h"
 #include "MyCom.h"
-#include <chrono>
-#include "log.h"
 #include "innoscript.h"
 
-#include <cstdarg>
-#include <share.h>
-#include <shlobj.h>
+
 #pragma comment(lib, "shell32.lib")
 
 class InnoSetupInstallerHandler {
