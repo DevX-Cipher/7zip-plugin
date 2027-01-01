@@ -149,19 +149,16 @@
     <ClInclude Include="..\7zip-extension-src\include\7zTypes.h">
       <Filter>Header Files\7zip-extension-src</Filter>
     </ClInclude>
-	    <ClInclude Include="..\7zip-extension-src\include\IPassword.h">
+    <ClInclude Include="..\7zip-extension-src\include\IPassword.h">
       <Filter>Header Files\7zip-extension-src</Filter>
     </ClInclude>
     <ClInclude Include="src\PakReader.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-	 <ClInclude Include="src\zlib_decoder.h">
+    <ClInclude Include="src\zlib_decoder.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-	 <ClInclude Include="src\log.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-	<ClInclude Include="src\zstd.h">
+    <ClInclude Include="src\zstd.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

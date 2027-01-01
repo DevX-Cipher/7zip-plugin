@@ -195,9 +195,8 @@
     <ClInclude Include="..\7zip-extension-src\include\7zTypes.h" />
     <ClInclude Include="..\7zip-extension-src\include\Alloc.h" />
     <ClInclude Include="src\PakReader.h" />
-	<ClInclude Include="src\zlib_decoder.h" />
-	<ClInclude Include="src\log.h" />
-	<ClInclude Include="src\zstd.h" />
+    <ClInclude Include="src\zlib_decoder.h" />
+    <ClInclude Include="src\zstd.h" />
     <ClInclude Include="..\7zip-extension-src\include\CopyCoder.h" />
     <ClInclude Include="..\7zip-extension-src\include\CpuArch.h" />
     <ClInclude Include="..\7zip-extension-src\include\Defs.h" />
@@ -224,7 +223,7 @@
     <ClInclude Include="..\7zip-extension-src\include\RegisterCodec.h" />
     <ClInclude Include="..\7zip-extension-src\include\StreamUtils.h" />
     <ClInclude Include="..\7zip-extension-src\include\StringConvert.h" />
-	<ClInclude Include="..\7zip-extension-src\include\IPassword.h" />
+    <ClInclude Include="..\7zip-extension-src\include\IPassword.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\7zip-extension-src\Archive.def" />
