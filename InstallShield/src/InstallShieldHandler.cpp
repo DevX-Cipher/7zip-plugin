@@ -134,10 +134,8 @@ STDMETHODIMP CHandler::GetProperty(UInt32 index, PROPID propID, PROPVARIANT* val
 		}
 		else
 		{
-			// Convert UTF-8 std::string to UString
 			const std::string& pathStr = item.path;
 
-			// Convert UTF-8 to wide string
 			int size_needed = MultiByteToWideChar(CP_UTF8, 0, pathStr.c_str(), -1, nullptr, 0);
 			if (size_needed > 0)
 			{
@@ -153,7 +151,6 @@ STDMETHODIMP CHandler::GetProperty(UInt32 index, PROPID propID, PROPVARIANT* val
 			}
 			else
 			{
-				// Fallback to simple conversion
 				UString widePath;
 				for (size_t i = 0; i < pathStr.length(); i++)
 				{
@@ -192,7 +189,6 @@ STDMETHODIMP CHandler::Extract(const UInt32* indices, UInt32 numItems, Int32 tes
 	if (numItems == 0)
 		return S_OK;
 
-	// Calculate total size
 	UInt64 totalExtractSize = 0;
 	for (UInt32 i = 0; i < numItems; i++)
 	{
@@ -234,7 +230,6 @@ STDMETHODIMP CHandler::Extract(const UInt32* indices, UInt32 numItems, Int32 tes
 
 		RINOK(handler.ExtractFileData(mainStream, item));
 
-		// Write decompressed data
 		if (!item.decompressedData.empty())
 		{
 			if (!testMode && realOutStream)
@@ -244,7 +239,6 @@ STDMETHODIMP CHandler::Extract(const UInt32* indices, UInt32 numItems, Int32 tes
 		}
 		else
 		{
-			// Empty file or no data
 			if (item.uncompressedSize > 0)
 				opRes = NArchive::NExtract::NOperationResult::kDataError;
 		}
@@ -299,7 +293,6 @@ API_FUNC_IsArc IsArc_InstallShield(const Byte* p, size_t size)
 	if (size < 14)
 		return k_IsArc_Res_NEED_MORE;
 
-	// Check for "InstallShield" signature
 	const Byte kSignatureIS[] = { 'I', 'n', 's', 't', 'a', 'l', 'l', 'S', 'h', 'i', 'e', 'l', 'd', 0x00 };
 	const Byte kSignatureStream[] = { 'I', 'S', 'S', 'e', 't', 'u', 'p', 'S', 't', 'r', 'e', 'a', 'm', 0x00 };
 

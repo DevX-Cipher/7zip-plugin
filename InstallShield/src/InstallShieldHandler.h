@@ -11,17 +11,9 @@
 #include <fstream>
 #include <ctime>
 #include <chrono>
+#include "log.h"
 #include "Inflate.h"
 
-// Forward declarations
-#ifdef _DEBUG
-static void logDebug(const std::string& message);
-static void logDebug(const std::wstring& message);
-#else
-#define logDebug(...) ((void)0)
-#endif
-
-// Constants
 static const char* ISSIG = "InstallShield";
 static const char* ISSIG_STRM = "ISSetupStream";
 static const uint8_t MAGIC_DEC[4] = { 0x13, 0x35, 0x86, 0x07 };
@@ -32,7 +24,6 @@ enum CompressionType {
 };
 
 #pragma pack(push, 1)
-// Archive header (46 bytes, 0x2E)
 struct IS_HEADER {
 	char signature[14];
 	uint16_t num_files;
@@ -42,7 +33,6 @@ struct IS_HEADER {
 	uint8_t x6[16];
 };
 
-// File attributes (312 bytes, 0x138)
 struct IS_FILE_ATTRIBUTES {
 	char file_name[260]; // MAX_PATH
 	uint32_t encoded_flags;
@@ -53,7 +43,6 @@ struct IS_FILE_ATTRIBUTES {
 	uint8_t x7[30];
 };
 
-// ISSetupStream attributes (24 bytes, 0x18)
 struct IS_FILE_ATTRIBUTES_X {
 	uint32_t filename_len;
 	uint32_t encoded_flags;
@@ -148,15 +137,6 @@ static HRESULT readUint16(IInStream* stream, uint16_t* value) {
 	return stream->Read(reinterpret_cast<BYTE*>(value), sizeof(uint16_t), &bytesRead);
 }
 
-static std::wstring Utf8ToWide(const std::string& utf8) {
-	if (utf8.empty()) return L"";
-	int size_needed = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
-	if (size_needed <= 0) return L"";
-	std::wstring wstr(size_needed - 1, 0);
-	MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, &wstr[0], size_needed - 1);
-	return wstr;
-}
-
 static std::string WideToUtf8(const std::wstring& wstr) {
 	if (wstr.empty()) return "";
 	int size_needed = WideCharToMultiByte(CP_UTF8, 0, wstr.c_str(), -1, nullptr, 0, nullptr, nullptr);
@@ -165,48 +145,6 @@ static std::string WideToUtf8(const std::wstring& wstr) {
 	WideCharToMultiByte(CP_UTF8, 0, wstr.c_str(), -1, &utf8[0], size_needed - 1, nullptr, nullptr);
 	return utf8;
 }
-
-std::string GetDesktopPath() {
-	char* userProfile = nullptr;
-	size_t len = 0;
-	errno_t err = _dupenv_s(&userProfile, &len, "USERPROFILE");
-	if (err || !userProfile) {
-		return "C:\\Desktop"; // fallback
-	}
-
-	std::string desktopPath = std::string(userProfile) + "\\Desktop";
-	free(userProfile);
-	return desktopPath;
-}
-
-#ifdef _DEBUG
-static void logDebug(const std::string& message) {
-	static std::string logFilePath;
-	if (logFilePath.empty()) {
-		logFilePath = GetDesktopPath() + "\\installshield_debug.log";
-	}
-
-	std::ofstream logFile(logFilePath, std::ios::app);
-	if (!logFile.is_open()) return;
-
-	auto now = std::chrono::system_clock::now();
-	std::time_t now_c = std::chrono::system_clock::to_time_t(now);
-	char timeStr[64] = {};
-	ctime_s(timeStr, sizeof(timeStr), &now_c);
-	timeStr[strcspn(timeStr, "\n")] = 0;
-
-	logFile << "[" << timeStr << "] " << message << "\n";
-}
-
-static void logDebug(const std::wstring& message) {
-	int size_needed = WideCharToMultiByte(CP_UTF8, 0, message.c_str(), (int)message.size(), nullptr, 0, nullptr, nullptr);
-	std::string utf8(size_needed, 0); // allocate writable buffer
-	WideCharToMultiByte(CP_UTF8, 0, message.c_str(), (int)message.size(), &utf8[0], size_needed, nullptr, nullptr);
-
-	logDebug(utf8);
-}
-
-#endif
 
 std::vector<uint8_t> InstallShieldHandler::GenerateKey(const std::string& seed) {
 	std::vector<uint8_t> key(seed.size());
@@ -250,7 +188,6 @@ void InstallShieldHandler::DecodeDataStream(uint8_t* data, uint32_t dataLen,
 }
 
 HRESULT InstallShieldHandler::FindDataOffset(IInStream* stream) {
-	// Read DOS header
 	IMAGE_DOS_HEADER dosHeader;
 	UInt32 bytesRead = 0;
 	RINOK(stream->Read(&dosHeader, sizeof(dosHeader), &bytesRead));
@@ -260,7 +197,6 @@ HRESULT InstallShieldHandler::FindDataOffset(IInStream* stream) {
 		return S_FALSE;
 	}
 
-	// Read PE header
 	RINOK(stream->Seek(dosHeader.e_lfanew, STREAM_SEEK_SET, nullptr));
 	IMAGE_NT_HEADERS32 peHeader;
 	RINOK(stream->Read(&peHeader, sizeof(peHeader), &bytesRead));
@@ -270,14 +206,12 @@ HRESULT InstallShieldHandler::FindDataOffset(IInStream* stream) {
 		return S_FALSE;
 	}
 
-	// Handle 64-bit executables
 	if (peHeader.FileHeader.Machine == IMAGE_FILE_MACHINE_AMD64 ||
 		peHeader.FileHeader.Machine == 0xAA64) { // ARM64
 		RINOK(stream->Seek(sizeof(IMAGE_NT_HEADERS64) - sizeof(IMAGE_NT_HEADERS32),
 			STREAM_SEEK_CUR, nullptr));
 	}
 
-	// Jump to last section header
 	RINOK(stream->Seek((peHeader.FileHeader.NumberOfSections - 1) * sizeof(IMAGE_SECTION_HEADER),
 		STREAM_SEEK_CUR, nullptr));
 
@@ -348,12 +282,10 @@ HRESULT InstallShieldHandler::ReadFileAttributesStream(IInStream* stream, FileIn
 		return S_FALSE;
 	}
 
-	// Skip extra data for type 4
 	if (header.type == 4) {
 		RINOK(stream->Seek(sizeof(IS_FILE_ATTRIBUTES_X), STREAM_SEEK_CUR, nullptr));
 	}
 
-	// Read unicode filename
 	std::vector<wchar_t> filenameW(attrX.filename_len / 2 + 1);
 	RINOK(stream->Read(filenameW.data(), attrX.filename_len, &bytesRead));
 
@@ -389,12 +321,10 @@ HRESULT InstallShieldHandler::ParseFileList(IInStream* stream) {
 			continue;
 		}
 
-		// Store current position
 		UInt64 currentPos = 0;
 		stream->Seek(0, STREAM_SEEK_CUR, &currentPos);
 		fileInfo.offset = static_cast<uint32_t>(currentPos);
 
-		// Skip file data
 		RINOK(stream->Seek(fileInfo.compressedSize, STREAM_SEEK_CUR, nullptr));
 
 		logDebug("File " + std::to_string(i) + ": " + fileInfo.path +
@@ -411,7 +341,6 @@ HRESULT InstallShieldHandler::ExtractFileData(IInStream* stream, FileInfo& fileI
 		return S_OK;
 	}
 
-	// Read compressed data
 	std::vector<uint8_t> compressedData(fileInfo.compressedSize);
 	RINOK(stream->Seek(fileInfo.offset, STREAM_SEEK_SET, nullptr));
 
@@ -439,7 +368,7 @@ HRESULT InstallShieldHandler::ExtractFileData(IInStream* stream, FileInfo& fileI
 	}
 
 	fileInfo.uncompressedSize = static_cast<uint32_t>(compressedData.size());
-	fileInfo.decompressedData = std::move(compressedData); // no extra copy
+	fileInfo.decompressedData = std::move(compressedData); 
 
 	return S_OK;
 }
@@ -451,7 +380,6 @@ HRESULT InstallShieldHandler::Open(IInStream* stream, const UInt64* fileSize,
 		return S_FALSE;
 	}
 
-	// Get volume callback interface
 	HRESULT result = callback->QueryInterface(IID_IArchiveOpenVolumeCallback, (void**)&volCallback);
 	RINOK(result);
 
@@ -460,12 +388,10 @@ HRESULT InstallShieldHandler::Open(IInStream* stream, const UInt64* fileSize,
 		return E_FAIL;
 	}
 
-	// Get stream length
 	UInt64 streamLength;
 	RINOK(stream->Seek(0, STREAM_SEEK_END, &streamLength));
 	RINOK(stream->Seek(0, STREAM_SEEK_SET, nullptr));
 
-	// Find data offset (after PE sections)
 	RINOK(FindDataOffset(stream));
 
 	if (dataOffset >= streamLength) {
@@ -473,10 +399,8 @@ HRESULT InstallShieldHandler::Open(IInStream* stream, const UInt64* fileSize,
 		return S_FALSE;
 	}
 
-	// Read InstallShield header
 	RINOK(ReadHeader(stream));
 
-	// Parse file list
 	RINOK(ParseFileList(stream));
 
 	logDebug("Archive parsed successfully. Total items: " + std::to_string(items.size()));
