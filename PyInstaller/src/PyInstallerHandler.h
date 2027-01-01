@@ -14,20 +14,11 @@
 #include <fstream>
 #include <shlobj.h>
 #include <algorithm>
-
-
-#ifdef _DEBUG
-static void logDebug(const std::string& message);
-static void logDebug(const std::wstring& message);
-static void logDebug(const std::wstringstream& wss);
-#else
-// No-op in release builds
-#define logDebug(...) ((void)0)
-#endif
-
-#include "zlib_decoder.h"
 #include <chrono>
 #include <codecvt>
+
+#include "log.h"
+#include "zlib_decoder.h"
 
 class PyInstallerHandler {
   UInt64 archiveSize;
@@ -91,55 +82,6 @@ HRESULT SafeRead(IInStream* stream, void* buffer, size_t size, UInt32* bytesRead
   }
   return S_OK;
 }
-
-static std::wstring getDesktopPath() {
-  wchar_t path[MAX_PATH];
-  if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_DESKTOP, nullptr, SHGFP_TYPE_CURRENT, path))) {
-    return std::wstring(path);
-  }
-  return L".";
-}
-
-#ifdef _DEBUG
-static void logDebug(const std::string& message) {
-  static std::string logFilePath;
-  if (logFilePath.empty()) {
-    std::wstring desktopPath = getDesktopPath();
-    std::wstring logPathW = desktopPath + L"\\decompression_debug.log";
-
-    int size_needed = WideCharToMultiByte(CP_UTF8, 0, logPathW.c_str(), -1, nullptr, 0, nullptr, nullptr);
-    if (size_needed <= 0) return;
-
-    std::string utf8Path(size_needed - 1, 0);
-    WideCharToMultiByte(CP_UTF8, 0, logPathW.c_str(), -1, &utf8Path[0], size_needed - 1, nullptr, nullptr);
-    logFilePath = utf8Path;
-  }
-
-  std::ofstream logFile(logFilePath, std::ios::app);
-  if (!logFile.is_open()) return;
-
-  auto now = std::chrono::system_clock::now();
-  std::time_t now_c = std::chrono::system_clock::to_time_t(now);
-  char timeStr[64] = {};
-  ctime_s(timeStr, sizeof(timeStr), &now_c);
-  timeStr[strcspn(timeStr, "\n")] = 0;
-
-  logFile << "[" << timeStr << "] " << message << "\n";
-}
-
-static void logDebug(const std::wstring& message) {
-  int size_needed = WideCharToMultiByte(CP_UTF8, 0, message.c_str(), -1, nullptr, 0, nullptr, nullptr);
-  if (size_needed <= 0) return;
-
-  std::string utf8Message(size_needed - 1, 0);
-  WideCharToMultiByte(CP_UTF8, 0, message.c_str(), -1, &utf8Message[0], size_needed - 1, nullptr, nullptr);
-  logDebug(utf8Message);
-}
-
-static void logDebug(const std::wstringstream& wss) {
-  logDebug(wss.str());
-}
-#endif // _DEBUG
 
 static std::string wideToUtf8(const std::wstring& wstr) {
   if (wstr.empty()) return {};
@@ -360,7 +302,7 @@ HRESULT PyInstallerHandler::ParseArchive(IInStream* stream, UInt64 fileSize) {
       << L"\nCompression Flag: " << (int)compressionFlag
       << L"\nCompression Type: " << compressionType
       << L"\nFile Name: " << name;
-    logDebug(entryMsg);
+    logDebug(entryMsg.str());
 
     // Store the entry
     ArchiveEntry item(entryPos, compressedSize, uncompressedSize, compressionFlag,
